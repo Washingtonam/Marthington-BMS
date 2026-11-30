@@ -41,6 +41,7 @@ import reportSubscriptionRoutes from "./modules/admin/reportSubscription.routes.
 import supportChatRoutes from "./modules/supportChat/supportChat.routes.js";
 import userGuideRoutes from "./modules/admin/userGuide.routes.js";
 import videoExportRoutes from "./modules/videoExport/videoExport.routes.js";
+import remoteJobRoutes from "./modules/remoteJobs/remoteJob.routes.js";
 
 const app = express();
 
@@ -92,6 +93,7 @@ app.use("/api/auth", authRoutes);
 app.use("/api/affiliate-auth", affiliateAuthRoutes);
 app.use("/api/products", productRoutes);
 app.use("/api/shop", shopRoutes);
+app.use("/api/remote-jobs", remoteJobRoutes);
 app.use("/api/sales", salesRoutes);
 app.use("/api/users", userRoutes);
 app.use("/api/business", businessRoutes);

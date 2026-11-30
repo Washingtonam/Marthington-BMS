@@ -117,6 +117,45 @@ export const sendShopOrderDeliveredEmail = async (order) => {
   return sendEmailMessage({ to: order.customerSnapshot.email, subject, html });
 };
 
+export const sendRemoteJobReceiptEmail = async ({
+  fullName,
+  email,
+  amountNgn,
+  paymentReference,
+  paidAt,
+  channelTitle,
+  telegramBackupHandle
+}) => {
+  const safeName = escapeHtml(fullName);
+  const safeReference = escapeHtml(paymentReference);
+  const safeChannelTitle = escapeHtml(channelTitle);
+  const backupHandle = String(telegramBackupHandle || "").trim();
+  const backupLink = backupHandle
+    ? (backupHandle.startsWith("http")
+      ? backupHandle
+      : `https://t.me/${backupHandle.replace(/^@/, "")}`)
+    : "";
+  const safeBackupLink = escapeHtml(backupLink);
+  const backupDetails = backupLink
+    ? `<p>Backup Telegram contact: <a href="${safeBackupLink}">${escapeHtml(backupHandle)}</a></p>`
+    : "";
+  const html = `
+    <div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;color:#0f172a">
+      <h2>Payment confirmed, ${safeName}</h2>
+      <p>Your one-time access to <strong>${safeChannelTitle}</strong> is confirmed.</p>
+      <p><strong>Amount paid:</strong> ₦${Number(amountNgn).toLocaleString("en-NG")}</p>
+      <p><strong>Payment reference:</strong> ${safeReference}</p>
+      <p><strong>Paid at:</strong> ${escapeHtml(new Date(paidAt).toLocaleString("en-NG"))}</p>
+      ${backupDetails}
+    </div>
+  `;
+  return sendEmailMessage({
+    to: email,
+    subject: `Payment receipt — ${channelTitle}`,
+    html
+  });
+};
+
 /**
  * Email Service
  * Handles sending all invoice-related emails with history tracking
@@ -861,6 +900,7 @@ export default {
   sendInvoiceOverdueEmail,
   sendInvoiceSharedEmail,
   sendBudgetExceededEmail,
+  sendRemoteJobReceiptEmail,
   sendReportEmail,
   sendCampaignEmail,
   logEmailHistory

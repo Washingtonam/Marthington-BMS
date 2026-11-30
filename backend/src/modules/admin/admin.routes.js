@@ -11,6 +11,13 @@ import {
   listAdminCommissionClaims,
   processAdminCommissionClaim
 } from "../affiliates/commissionClaims.controller.js";
+import {
+  approveAdminRemoteJobSubscriber,
+  getAdminRemoteJobConfig,
+  listAdminRemoteJobSubscribers,
+  resetAdminRemoteJobSlots,
+  updateAdminRemoteJobConfig
+} from "../remoteJobs/remoteJob.controller.js";
 
 const router = express.Router();
 
@@ -23,6 +30,12 @@ const onlyAdmin = (req, res, next) => {
   }
   next();
 };
+
+router.get("/remote-jobs/config", protect, onlyAdmin, getAdminRemoteJobConfig);
+router.put("/remote-jobs/config", protect, onlyAdmin, updateAdminRemoteJobConfig);
+router.get("/remote-jobs/subscribers", protect, onlyAdmin, listAdminRemoteJobSubscribers);
+router.post("/remote-jobs/subscribers/:id/approve", protect, onlyAdmin, approveAdminRemoteJobSubscriber);
+router.post("/remote-jobs/reset-slots", protect, onlyAdmin, resetAdminRemoteJobSlots);
 
 // ================= OVERVIEW =================
 router.get("/wild-thoughts", protect, onlyAdmin, getWildThoughts);

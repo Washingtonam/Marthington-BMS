@@ -18,6 +18,7 @@ import { ShopCartProvider } from "./context/ShopCartContext.jsx";
 // ====================================
 const Landing = lazy(() => import("./pages/Landing.jsx"));
 const Pricing = lazy(() => import("./pages/Pricing.jsx"));
+const RemoteJobs = lazy(() => import("./pages/RemoteJobs.jsx"));
 const Shop = lazy(() => import("./pages/Shop.jsx"));
 const ShopAccount = lazy(() => import("./pages/ShopAccount.jsx"));
 const ShopProfile = lazy(() => import("./pages/ShopProfile.jsx"));
@@ -63,6 +64,7 @@ const FinancialReports = lazy(() => import("./pages/FinancialReports.jsx"));
 const CustomerView = lazy(() => import("./pages/CustomerView.jsx"));
 const PublicReceipt = lazy(() => import("./pages/PublicReceipt.jsx"));
 const AdminDashboard = lazy(() => import("./pages/AdminDashboard.jsx"));
+const AdminRemoteJobs = lazy(() => import("./pages/AdminRemoteJobs.jsx"));
 const AdminTenantDirectory = lazy(() => import("./pages/AdminTenantDirectory.jsx"));
 const AdminUsers = lazy(() => import("./pages/AdminUsers.jsx"));
 const AdminSubscriptions = lazy(() => import("./pages/AdminSubscriptions.jsx"));
@@ -187,6 +189,7 @@ const App = () => {
             {/* LANDING */}
             <Route path="/" element={<Landing />} />
             <Route path="/pricing" element={<Pricing />} />
+            <Route path="/remote-jobs" element={<RemoteJobs />} />
             <Route path="/shop" element={<ShopLayout />}>
               <Route index element={<Shop />} />
               <Route path="account" element={<ShopAccount />} />
@@ -325,6 +328,7 @@ const App = () => {
             >
               <Route index element={<AdminDashboard />} />
               <Route path="shop" element={<ShopAdmin />} />
+              <Route path="remote-jobs" element={<AdminRemoteJobs />} />
               <Route path="tenants" element={<AdminTenantDirectory />} />
               <Route path="businesses" element={<AdminBusinesses />} />
               <Route path="affiliate-network" element={<AdminAffiliateNetwork />} />

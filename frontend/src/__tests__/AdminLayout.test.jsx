@@ -26,6 +26,7 @@ describe("Admin layout navigation", () => {
             <Route index element={<p>Admin home</p>} />
             <Route path="affiliates" element={<p>Agent ledger details</p>} />
             <Route path="wild-thoughts" element={<p>Wild thoughts workspace</p>} />
+            <Route path="remote-jobs" element={<p>Remote jobs workspace</p>} />
           </Route>
         </Routes>
       </MemoryRouter>
@@ -38,6 +39,8 @@ describe("Admin layout navigation", () => {
     expect(screen.getByAltText("Marthington")).toBeTruthy();
     fireEvent.click(screen.getByRole("link", { name: /Wild Thoughts/ }));
     expect(await screen.findByText("Wild thoughts workspace")).toBeTruthy();
+    fireEvent.click(screen.getByRole("link", { name: /Remote Jobs/ }));
+    expect(await screen.findByText("Remote jobs workspace")).toBeTruthy();
   });
 
   it("opens and closes the responsive sidebar from the hamburger controls", async () => {

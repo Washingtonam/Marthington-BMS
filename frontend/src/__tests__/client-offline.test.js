@@ -52,6 +52,23 @@ describe('offline mutation policy', () => {
     expect(offlineDb.queueOperation).not.toHaveBeenCalled();
   });
 
+  it('does not queue Remote Jobs payments or admin mutations for later replay', async () => {
+    const { default: request } = await import('../api/client.js');
+    const offlineDb = await import('../api/offlineDb.js');
+    global.fetch.mockRejectedValue(new TypeError('Failed to fetch'));
+
+    await expect(request('/remote-jobs/initialize-payment', {
+      method: 'POST',
+      body: JSON.stringify({ fullName: 'Ada Okafor' })
+    })).rejects.toThrow();
+    await expect(request('/admin/remote-jobs/config', {
+      method: 'PUT',
+      body: JSON.stringify({ isActive: false })
+    })).rejects.toThrow();
+
+    expect(offlineDb.queueOperation).not.toHaveBeenCalled();
+  });
+
   it('uses only the active business cache for offline product reads', async () => {
     const { default: request } = await import('../api/client.js');
     const offlineDb = await import('../api/offlineDb.js');

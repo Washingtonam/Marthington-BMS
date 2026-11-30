@@ -1,6 +1,34 @@
 const STORAGE_KEY = "marthington_affiliate_demo_v1";
 const DEMO_TOKEN = "local-affiliate-demo-session";
 const SAMPLE_DATA_VERSION = 2;
+const remoteJobsDemoConfig = {
+  channelTitle: "Marthington Remote Jobs",
+  subheadline: "Get daily verified remote job openings delivered straight to your phone—one-time access, zero recurring fees.",
+  accessFeeNgn: 2500,
+  anchorPriceNgn: 10000,
+  isActive: true,
+  telegramDeliveryConfigured: true,
+  linkRevealLimit: 5,
+  sendEmailReceipt: true,
+  totalSlots: 50,
+  remainingSlots: 15,
+  autoDecrementSlots: true,
+  countdownMode: "evergreen",
+  countdownMinutes: 15,
+  countdownDeadline: null,
+  showSocialProof: true,
+  socialProof: [
+    { name: "Chinedu", city: "Lagos" },
+    { name: "Amaka", city: "Abuja" },
+    { name: "Tunde", city: "Port Harcourt" }
+  ],
+  whatsappNumber: "2348179736442",
+  whatsappMessage: "This is a demo preview. I have a question about Remote Jobs.",
+  showWhatsappButton: true,
+  metaPixelId: "",
+  tiktokPixelId: "",
+  demoMode: true
+};
 
 import { createDemoBusiness, requestDemoWorkspace } from "./demoWorkspace.js";
 
@@ -239,6 +267,12 @@ function parseBody(options) {
 
 export async function requestAffiliateDemo(path, options = {}) {
   const method = options.method || "GET";
+  if (path === "/remote-jobs/public-config" && method === "GET") return remoteJobsDemoConfig;
+  if (path === "/remote-jobs/initialize-payment" && method === "POST") {
+    throw new Error("Paystack checkout is disabled in the local demo. No live payment was initiated.");
+  }
+  if (path === "/remote-jobs/verify-payment" && method === "POST") return { paid: false, demoMode: true };
+  if (path.startsWith("/remote-jobs/access/") && method === "GET") return { unlocked: false, demoMode: true };
   if (path === "/auth/me" && method === "GET") {
     const state = requireDemoAccount();
     return { user: state.user, business: createDemoBusiness() };

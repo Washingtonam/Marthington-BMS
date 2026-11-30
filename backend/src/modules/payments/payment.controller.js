@@ -7,6 +7,7 @@ import {
 import { creditAffiliate } from "../affiliates/affiliate.utils.js";
 import { processShopPaymentEvent } from "../shop/shop.controller.js";
 import { recordSubscriptionPayment } from "./subscriptionPayment.utils.js";
+import { confirmRemoteJobPayment } from "../remoteJobs/remoteJob.controller.js";
 
 // ======================================
 // GET SUBSCRIPTION STATUS
@@ -825,6 +826,20 @@ const handlePaystackWebhook = async (req, res) => {
       } catch (shopError) {
         console.error("[webhook] Shop payment processing failed:", shopError.message);
         return res.status(500).json({ message: "Shop payment could not yet be reconciled." });
+      }
+    }
+
+    if (metadata.scope === "remote_jobs") {
+      try {
+        const { access, alreadyPaid } = await confirmRemoteJobPayment(event.data);
+        return res.status(200).json({
+          message: "Remote jobs payment processed successfully.",
+          reference: access.paymentReference,
+          alreadyPaid
+        });
+      } catch (remoteJobError) {
+        console.error("[webhook] Remote jobs payment processing failed:", remoteJobError.message);
+        return res.status(500).json({ message: "Remote jobs payment could not yet be reconciled." });
       }
     }
 

@@ -13,6 +13,7 @@ import {
   FiFileText,
   FiHome,
   FiMail,
+  FiRadio,
   FiSettings,
   FiShield,
   FiShoppingBag,
@@ -30,6 +31,7 @@ const navigationGroups = [
     items: [
       { to: "/admin", label: "Dashboard", icon: FiHome, end: true },
       { to: "/admin/shop", label: "Storefront management", icon: FiShoppingBag },
+      { to: "/admin/remote-jobs", label: "Remote Jobs", icon: FiRadio },
       { to: "/admin/tenants", label: "Tenant directory", icon: FiBriefcase },
       { to: "/admin/affiliate-network", label: "Agent network", icon: FiUsers },
       { to: "/admin/affiliates", label: "Agent ledger", icon: FiDollarSign },

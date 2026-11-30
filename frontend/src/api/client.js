@@ -263,7 +263,7 @@ const request = async (path, options = {}) => {
     if (err.status >= 500) {
       console.error(`Server request failed for ${path}: ${err.message}`);
     } else if (isOfflineFailure) {
-      console.warn(`Network unavailable for ${path}; offline queue disabled for online-only POS sales.`);
+      console.warn(`Network unavailable for ${path}; using offline handling where available.`);
     }
 
     // Keep read fallback for non-mutating screens, but do NOT queue writes.
@@ -286,6 +286,8 @@ const request = async (path, options = {}) => {
     const canQueue = isMutation
       && !path.startsWith("/auth/")
       && !path.startsWith("/sales")
+      && !path.startsWith("/remote-jobs")
+      && !path.startsWith("/admin/remote-jobs")
       && path !== "/business/workspace"
       && isOfflineFailure;
     if (canQueue) {

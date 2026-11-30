@@ -9,6 +9,24 @@ Password reset requests always return the same response for an unknown email add
 | `POST` | `/api/auth/forgot-password` | Public | Request a password-reset email with `{ "email": "owner@example.com" }` |
 | `POST` | `/api/auth/reset-password` | Public | Reset with `{ "token": "<reset-token>", "newPassword": "<new-password>" }` |
 
+## Marthington Remote Jobs
+
+| Method | Endpoint | Authorization | Description |
+|--------|----------|---------------|-------------|
+| `GET` | `/api/remote-jobs/public-config` | Public | Read landing-page settings and optional social proof; Telegram invite links are never included |
+| `POST` | `/api/remote-jobs/initialize-payment` | Public | Create a pending access and initialize Paystack with `{ "fullName": "...", "email": "...", "whatsappPhone": "...", "city": "..." }`; city is optional |
+| `POST` | `/api/remote-jobs/verify-payment` | Public | Verify a Paystack reference with `{ "reference": "..." }` |
+| `GET` | `/api/remote-jobs/access/:reference` | Public | Reveal Telegram channel details for a paid access, subject to the configured reveal limit |
+| `GET` | `/api/admin/remote-jobs/config` | BMS super-admin token | Read the remote jobs configuration, including private Telegram settings |
+| `PUT` | `/api/admin/remote-jobs/config` | BMS super-admin token | Update supported remote jobs configuration fields |
+| `GET` | `/api/admin/remote-jobs/subscribers?search=ada&status=PAID` | BMS super-admin token | Search subscribers and filter by `PENDING`, `PAID`, or `FAILED` status |
+| `POST` | `/api/admin/remote-jobs/subscribers/:id/approve` | BMS super-admin token | Manually approve an access and apply the one-time slot/email confirmation actions |
+| `POST` | `/api/admin/remote-jobs/reset-slots` | BMS super-admin token | Reset `remainingSlots` to the configured `totalSlots` |
+
+Paystack webhooks are signature-verified before remote jobs payments are confirmed. Confirmation checks the access reference, metadata, currency, and amount; repeated webhook or return verification does not decrement a slot more than once.
+
+Configure a Telegram invite link before enabling checkout. Public configuration exposes only whether delivery is configured; the invite URL itself is returned only by a successful paid-access reveal.
+
 ## Marthington Storefront
 
 ### Browse marketplace products

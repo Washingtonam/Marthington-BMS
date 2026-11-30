@@ -10,30 +10,43 @@ const validateConfig = () => {
   }
 };
 
+const redactPaymentReference = (message, reference) => (
+  reference ? String(message).split(String(reference)).join("[redacted]") : String(message)
+);
+
 // ======================================
 // INITIALIZE PAYMENT - METADATA EXPLICIT
 // ======================================
-export const initializePayment = async ({ email, amount, metadata, callback_url, currency = "NGN" }) => {
+export const initializePayment = async ({ email, amount, metadata, callback_url, currency = "NGN", reference }) => {
   try {
     validateConfig();
 
-    // 🔥 EXPLICIT METADATA WRAPPING FOR PAYSTACK LIFECYCLE
     if (!metadata || typeof metadata !== 'object') {
       throw new Error("Metadata object is required and must be an object");
     }
 
-    if (!metadata.businessId) {
-      throw new Error("Metadata.businessId is required for transaction tracking");
+    let paymentMetadata;
+    if (metadata.scope === "remote_jobs") {
+      if (!metadata.accessId) {
+        throw new Error("Metadata.accessId is required for remote jobs payment tracking");
+      }
+      paymentMetadata = { scope: "remote_jobs", accessId: metadata.accessId };
+    } else {
+      if (!metadata.businessId) {
+        throw new Error("Metadata.businessId is required for transaction tracking");
+      }
+      if (!metadata.billingCycle) {
+        throw new Error("Metadata.billingCycle is required for transaction tracking");
+      }
+      paymentMetadata = {
+        businessId: metadata.businessId,
+        billingCycle: metadata.billingCycle
+      };
     }
 
-    if (!metadata.billingCycle) {
-      throw new Error("Metadata.billingCycle is required for transaction tracking");
-    }
-
-    console.log("[paystack.initializePayment] 🔒 Explicit metadata validation ✅", {
-      businessId: metadata.businessId,
-      billingCycle: metadata.billingCycle,
-      email,
+    console.log("[paystack.initializePayment] Explicit metadata validated", {
+      scope: paymentMetadata.scope || "subscription",
+      emailProvided: Boolean(email),
       amount,
       currency
     });
@@ -43,14 +56,16 @@ export const initializePayment = async ({ email, amount, metadata, callback_url,
       amount, // Must be multiplied by 100 in the controller (in subunits)
       currency,
       callback_url,
-      metadata: {
-        businessId: metadata.businessId,
-        billingCycle: metadata.billingCycle
-      }
+      metadata: paymentMetadata,
+      ...(reference ? { reference } : {})
     };
 
-    console.log("[paystack.initializePayment] 📤 Sending to Paystack API", {
-      payload: JSON.stringify(payload, null, 2)
+    console.log("[paystack.initializePayment] Sending payment initialization payload", {
+      referenceProvided: Boolean(reference),
+      emailProvided: Boolean(email),
+      amount,
+      currency,
+      scope: paymentMetadata.scope || "subscription"
     });
 
     const response = await axios.post(
@@ -68,8 +83,8 @@ export const initializePayment = async ({ email, amount, metadata, callback_url,
     const transactionData = response.data.data;
 
     console.log("[paystack.initializePayment] ✅ Response from Paystack received", {
-      reference: transactionData.reference,
-      accessCode: transactionData.access_code,
+      referencePresent: Boolean(transactionData.reference),
+      accessCodePresent: Boolean(transactionData.access_code),
       authorizationUrl: transactionData.authorization_url ? "✅ Present" : "❌ Missing",
       metadataPreserved: transactionData.metadata ? "✅ Yes" : "❌ No"
     });
@@ -77,9 +92,14 @@ export const initializePayment = async ({ email, amount, metadata, callback_url,
     return transactionData;
   } catch (error) {
     const message = error.response?.data?.message || error.message;
-    console.error("❌ Paystack Initialization Error:", message);
-    console.error("❌ Error Details:", error.response?.data || error);
-    throw new Error(`Payment Initialization Failed: ${message}`);
+    const safeMessage = redactPaymentReference(message, reference);
+    console.error("❌ Paystack Initialization Error:", safeMessage);
+    console.error("❌ Paystack initialization details:", {
+      status: error.response?.status,
+      code: error.code,
+      message: safeMessage
+    });
+    throw new Error(`Payment Initialization Failed: ${safeMessage}`);
   }
 };
 
@@ -90,7 +110,7 @@ export const verifyPayment = async (reference) => {
   try {
     validateConfig();
 
-    console.log("[paystack.verifyPayment] 🔍 Verifying transaction reference", { reference });
+    console.log("[paystack.verifyPayment] 🔍 Verifying transaction reference", { referenceProvided: Boolean(reference) });
 
     const response = await axios.get(
       `https://api.paystack.co/transaction/verify/${reference}`,
@@ -106,15 +126,16 @@ export const verifyPayment = async (reference) => {
     // 🔥 EXPLICIT METADATA EXTRACTION FROM RESPONSE
     const extractedMetadata = transactionData.metadata || {};
     const isShopPayment = ["shop_order", "shop_delivery_fee"].includes(extractedMetadata.type);
+    const isRemoteJobsPayment = extractedMetadata.scope === "remote_jobs";
     const { businessId, billingCycle } = extractedMetadata;
 
     console.log("[paystack.verifyPayment] ✅ Transaction verified", {
-      reference: transactionData.reference,
+      referencePresent: Boolean(transactionData.reference),
       status: transactionData.status,
       amount: transactionData.amount,
       amountInNaira: `${(transactionData.amount / 100).toLocaleString('en-NG', { style: 'currency', currency: 'NGN' })}`,
-      metadataType: extractedMetadata.type || "subscription",
-      ...(isShopPayment ? {} : {
+      metadataType: extractedMetadata.scope || extractedMetadata.type || "subscription",
+      ...(isShopPayment || isRemoteJobsPayment ? {} : {
         metadataExtracted: {
           businessId: businessId ? "✅ Present" : "❌ Missing",
           billingCycle: billingCycle ? `✅ ${billingCycle}` : "❌ Missing"
@@ -122,9 +143,8 @@ export const verifyPayment = async (reference) => {
       })
     });
 
-    if (!isShopPayment && (!businessId || !billingCycle)) {
+    if (!isShopPayment && !isRemoteJobsPayment && (!businessId || !billingCycle)) {
       console.error("❌ [paystack.verifyPayment] CRITICAL: Metadata keys missing from response", {
-        reference,
         businessId: businessId || "MISSING",
         billingCycle: billingCycle || "MISSING",
         allMetadata: extractedMetadata
@@ -134,9 +154,14 @@ export const verifyPayment = async (reference) => {
     return transactionData;
   } catch (error) {
     const message = error.response?.data?.message || error.message;
-    console.error("❌ Paystack Verification Error:", message);
-    console.error("❌ Error Details:", error.response?.data || error);
-    throw new Error(`Payment Verification Failed: ${message}`);
+    const safeMessage = redactPaymentReference(message, reference);
+    console.error("❌ Paystack Verification Error:", safeMessage);
+    console.error("❌ Paystack verification details:", {
+      status: error.response?.status,
+      code: error.code,
+      message: safeMessage
+    });
+    throw new Error(`Payment Verification Failed: ${safeMessage}`);
   }
 };
 
