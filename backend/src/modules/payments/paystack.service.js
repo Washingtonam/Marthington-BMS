@@ -26,7 +26,16 @@ export const initializePayment = async ({ email, amount, metadata, callback_url,
     }
 
     let paymentMetadata;
-    if (metadata.scope === "remote_jobs") {
+    if (metadata.type === "webinar_offer") {
+      if (!metadata.webinarId || !metadata.attendeeId) {
+        throw new Error("Webinar metadata requires webinarId and attendeeId.");
+      }
+      paymentMetadata = {
+        type: "webinar_offer",
+        webinarId: metadata.webinarId,
+        attendeeId: metadata.attendeeId
+      };
+    } else if (metadata.scope === "remote_jobs") {
       if (!metadata.accessId) {
         throw new Error("Metadata.accessId is required for remote jobs payment tracking");
       }
@@ -127,6 +136,7 @@ export const verifyPayment = async (reference) => {
     const extractedMetadata = transactionData.metadata || {};
     const isShopPayment = ["shop_order", "shop_delivery_fee"].includes(extractedMetadata.type);
     const isRemoteJobsPayment = extractedMetadata.scope === "remote_jobs";
+    const isWebinarPayment = extractedMetadata.type === "webinar_offer";
     const { businessId, billingCycle } = extractedMetadata;
 
     console.log("[paystack.verifyPayment] ✅ Transaction verified", {
@@ -143,7 +153,7 @@ export const verifyPayment = async (reference) => {
       })
     });
 
-    if (!isShopPayment && !isRemoteJobsPayment && (!businessId || !billingCycle)) {
+    if (!isShopPayment && !isRemoteJobsPayment && !isWebinarPayment && (!businessId || !billingCycle)) {
       console.error("❌ [paystack.verifyPayment] CRITICAL: Metadata keys missing from response", {
         businessId: businessId || "MISSING",
         billingCycle: billingCycle || "MISSING",

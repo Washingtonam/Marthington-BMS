@@ -19,7 +19,8 @@ import {
   FiShoppingBag,
   FiZap,
   FiUsers,
-  FiX
+  FiX,
+  FiVideo
 } from "react-icons/fi";
 import { useAuth } from "../context/AuthContext.jsx";
 import { getNotifications, markNotificationAsRead } from "../api/notifications.js";
@@ -32,6 +33,7 @@ const navigationGroups = [
       { to: "/admin", label: "Dashboard", icon: FiHome, end: true },
       { to: "/admin/shop", label: "Storefront management", icon: FiShoppingBag },
       { to: "/admin/remote-jobs", label: "Remote Jobs", icon: FiRadio },
+      { to: "/admin/webinars", label: "Webinars", icon: FiVideo },
       { to: "/admin/tenants", label: "Tenant directory", icon: FiBriefcase },
       { to: "/admin/affiliate-network", label: "Agent network", icon: FiUsers },
       { to: "/admin/affiliates", label: "Agent ledger", icon: FiDollarSign },

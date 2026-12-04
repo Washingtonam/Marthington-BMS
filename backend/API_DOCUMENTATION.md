@@ -27,6 +27,28 @@ Paystack webhooks are signature-verified before remote jobs payments are confirm
 
 Configure a Telegram invite link before enabling checkout. Public configuration exposes only whether delivery is configured; the invite URL itself is returned only by a successful paid-access reveal.
 
+## Automated webinars
+
+Webinar URLs use the frontend hash route `/#/live/:slug`. Sessions are automated video replays rather than live broadcasts. Only a BMS super admin can manage webinars and upload their Cloudinary video; public registration and questions use a per-attendee random token, stored server-side only as a hash.
+
+| Method | Endpoint | Authorization | Description |
+|--------|----------|---------------|-------------|
+| `POST` | `/api/super-admin/webinars/upload-video` | BMS super-admin token, multipart field `video` | Stream an `.mp4` or `.webm` file to Cloudinary and return its HTTPS URL and duration |
+| `GET` | `/api/super-admin/webinars` | BMS super-admin token | List webinars with attendee, paid-conversion, and question counts |
+| `POST` | `/api/super-admin/webinars` | BMS super-admin token | Create a webinar with a Cloudinary video URL, timed host prompts, and an offer |
+| `PUT` | `/api/super-admin/webinars/:id` | BMS super-admin token | Update webinar configuration |
+| `DELETE` | `/api/super-admin/webinars/:id` | BMS super-admin token | Delete a webinar and its attendee records |
+| `GET` | `/api/super-admin/webinars/:id/attendees` | BMS super-admin token | Read registered attendee details and viewer questions |
+| `GET` | `/api/webinars/public/:slug` | Public | Read active webinar details; Paystack offer destinations are omitted |
+| `POST` | `/api/webinars/public/:slug/register` | Public | Register with `{ "fullName": "...", "email": "...", "whatsapp": "..." }`; returns `attendeeId` and a private attendee token |
+| `POST` | `/api/webinars/public/:slug/message` | Attendee token header | Submit `{ "attendeeId": "...", "text": "...", "timestampSec": 0 }` with `x-webinar-attendee-token` |
+| `POST` | `/api/webinars/public/:slug/heartbeat` | Attendee token header | Update active viewing presence |
+| `GET` | `/api/webinars/public/:slug/presence` | Public | Read the real active viewer count |
+| `POST` | `/api/webinars/public/:slug/initialize-payment` | Attendee token header | Initialize the configured Paystack offer; amount is validated server-side |
+| `GET` | `/api/webinars/public/:slug/verify-access/:attendeeId` | Attendee token header | Verify payment status and reveal the offer destination only after confirmation |
+
+Webinar payment webhooks reuse the signed Paystack webhook. Reconciliation checks the webinar, attendee, configured NGN amount, currency, and reference. Studio recordings use browser screen/camera/microphone permissions and are uploaded as WebM videos.
+
 ## Marthington Storefront
 
 ### Browse marketplace products

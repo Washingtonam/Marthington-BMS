@@ -80,6 +80,8 @@ const AdminBillingSettings = lazy(() => import("./pages/AdminBillingSettings.jsx
 const AdminPlanAccess = lazy(() => import("./pages/AdminPlanAccess.jsx"));
 const AdminOperationLogs = lazy(() => import("./pages/AdminOperationLogs.jsx"));
 const AdminUserGuide = lazy(() => import("./pages/AdminUserGuide.jsx"));
+const AdminWebinars = lazy(() => import("./pages/AdminWebinars.jsx"));
+const PublicWebinar = lazy(() => import("./pages/PublicWebinar.jsx"));
 const Expenses = lazy(() => import("./pages/Expenses.jsx"));
 const SchoolDashboard = lazy(() => import("./pages/SchoolDashboard.jsx"));
 const HospitalDashboard = lazy(() => import("./pages/HospitalDashboard.jsx"));
@@ -225,6 +227,7 @@ const App = () => {
 
             {/* PUBLIC RECEIPT */}
             <Route path="/r/:id" element={<PublicReceipt />} />
+            <Route path="/live/:slug" element={<PublicWebinar />} />
 
             {/* PARTNER DASHBOARD (STANDALONE) */}
             <Route
@@ -328,6 +331,7 @@ const App = () => {
             >
               <Route index element={<AdminDashboard />} />
               <Route path="shop" element={<ShopAdmin />} />
+              <Route path="webinars" element={<AdminWebinars />} />
               <Route path="remote-jobs" element={<AdminRemoteJobs />} />
               <Route path="tenants" element={<AdminTenantDirectory />} />
               <Route path="businesses" element={<AdminBusinesses />} />

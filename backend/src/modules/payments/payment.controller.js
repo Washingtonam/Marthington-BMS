@@ -8,6 +8,7 @@ import { creditAffiliate } from "../affiliates/affiliate.utils.js";
 import { processShopPaymentEvent } from "../shop/shop.controller.js";
 import { recordSubscriptionPayment } from "./subscriptionPayment.utils.js";
 import { confirmRemoteJobPayment } from "../remoteJobs/remoteJob.controller.js";
+import { processWebinarPayment } from "../webinars/webinar.controller.js";
 
 // ======================================
 // GET SUBSCRIPTION STATUS
@@ -816,6 +817,19 @@ const handlePaystackWebhook = async (req, res) => {
 
     // ✅ STEP 3: EXTRACT METADATA
     const metadata = event.data.metadata || {};
+    if (metadata.type === "webinar_offer") {
+      try {
+        const attendee = await processWebinarPayment(event.data);
+        return res.status(200).json({
+          message: "Webinar payment processed successfully.",
+          attendeeId: attendee?._id?.toString()
+        });
+      } catch (webinarError) {
+        console.error("[webhook] Webinar payment reconciliation failed:", webinarError.message);
+        return res.status(500).json({ message: "Webinar payment could not yet be reconciled." });
+      }
+    }
+
     if (["shop_order", "shop_delivery_fee"].includes(metadata.type)) {
       try {
         const order = await processShopPaymentEvent(event.data);
