@@ -365,6 +365,38 @@ export const sendCampaignEmail = async ({
   }
 };
 
+export const sendWebinarFollowUpEmail = async ({
+  recipientEmail,
+  recipientName,
+  subject,
+  bodyText,
+  purpose,
+  unsubscribeUrl = "",
+  preview = false,
+}) => {
+  const body = escapeHtml(bodyText)
+    .split(/\r?\n/)
+    .map((line) => line || "&nbsp;")
+    .join("<br />");
+  const unsubscribe = purpose === "promotional" && unsubscribeUrl
+    ? `<p><a href="${escapeHtml(unsubscribeUrl)}">Unsubscribe from webinar promotional emails</a></p>`
+    : "";
+  const previewNotice = preview ? "<p><strong>Test message; no attendee preferences were changed.</strong></p>" : "";
+  const html = `
+    <div style="font-family: Arial, sans-serif; max-width: 640px; margin: 0 auto; color: #0f172a; line-height: 1.7;">
+      <div style="border-bottom: 1px solid #e2e8f0; padding: 20px 0;"><strong style="color: #059669;">Marthington</strong></div>
+      <p>Hello ${escapeHtml(recipientName || "there")},</p>
+      <div style="font-size: 15px;">${body}</div>
+      ${previewNotice}
+      <footer style="border-top: 1px solid #e2e8f0; margin-top: 32px; padding-top: 18px; color: #64748b; font-size: 12px;">
+        <p>Webinar follow-up from Marthington.</p>${unsubscribe}
+      </footer>
+    </div>
+  `;
+  await sendEmailMessage({ to: recipientEmail, subject, html });
+  return true;
+};
+
 export const sendSubscriptionEmail = async ({
   recipientEmail,
   subject,

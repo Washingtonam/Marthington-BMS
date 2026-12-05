@@ -2,13 +2,16 @@
 
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import AdminWebinars from "../pages/AdminWebinars.jsx";
 
 const api = vi.hoisted(() => ({
   listWebinars: vi.fn(),
   listWebinarAttendees: vi.fn(),
+  getWebinarFollowUps: vi.fn(),
+  saveWebinarFollowUp: vi.fn(),
+  sendWebinarFollowUpTest: vi.fn(),
   createWebinar: vi.fn(),
   updateWebinar: vi.fn(),
   deleteWebinar: vi.fn(),
@@ -34,6 +37,16 @@ describe("Super Admin webinars", () => {
         submittedQuestions: 5,
       }],
     });
+    api.getWebinarFollowUps.mockResolvedValue({
+      segments: [
+        { segment: "registered_not_started", label: "Registered, session not started", attendeeCount: 12, sequence: { _id: "sequence-1", enabled: false, purpose: "promotional", delayMinutes: 60, subject: "", messageTemplate: "" }, deliveries: { sent: 0, failed: 0, skipped: 0, pending: 0, sending: 0 } },
+        { segment: "started_not_completed", label: "Started, session not completed", attendeeCount: 0, sequence: { enabled: false, purpose: "promotional", delayMinutes: 60, subject: "", messageTemplate: "" }, deliveries: { sent: 0, failed: 0, skipped: 0, pending: 0, sending: 0 } },
+        { segment: "completed_unpaid", label: "Completed, not paid", attendeeCount: 0, sequence: { enabled: false, purpose: "promotional", delayMinutes: 60, subject: "", messageTemplate: "" }, deliveries: { sent: 0, failed: 0, skipped: 0, pending: 0, sending: 0 } },
+        { segment: "checkout_started_unpaid", label: "Checkout started, not paid", attendeeCount: 0, sequence: { enabled: false, purpose: "promotional", delayMinutes: 60, subject: "", messageTemplate: "" }, deliveries: { sent: 0, failed: 0, skipped: 0, pending: 0, sending: 0 } },
+        { segment: "paid", label: "Paid", attendeeCount: 0, sequence: { enabled: false, purpose: "operational", delayMinutes: 60, subject: "", messageTemplate: "" }, deliveries: { sent: 0, failed: 0, skipped: 0, pending: 0, sending: 0 } },
+      ],
+    });
+    api.saveWebinarFollowUp.mockResolvedValue({ sequence: { _id: "sequence-1" } });
   });
 
   it("shows webinar metrics and offers a create flow", async () => {
@@ -67,5 +80,33 @@ describe("Super Admin webinars", () => {
     expect(await screen.findByText("Ada Okafor")).toBeTruthy();
     expect(screen.getByText("How do I get started?")).toBeTruthy();
     expect(api.listWebinarAttendees).toHaveBeenCalledWith("webinar-1");
+  });
+
+  it("shows follow-up email stages without implying that all registrants attended", async () => {
+    render(<MemoryRouter><AdminWebinars /></MemoryRouter>);
+    await screen.findByText("Partner onboarding");
+    fireEvent.click(screen.getByRole("button", { name: "Follow-up emails for Partner onboarding" }));
+
+    expect(await screen.findByRole("dialog", { name: "Follow-up emails" })).toBeTruthy();
+    expect(screen.getByText(/they do not imply that every registrant attended/i)).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Registered, session not started 12/ })).toBeTruthy();
+    expect(screen.getByText(/Promotional \(consented attendees only\)/)).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText("Subject"), { target: { value: "Continue your webinar" } });
+    fireEvent.change(screen.getByLabelText("Message template"), { target: { value: "Hello {{attendeeName}}" } });
+    await waitFor(() => {
+      expect(screen.getByLabelText("Subject").value).toBe("Continue your webinar");
+      expect(screen.getByLabelText("Message template").value).toBe("Hello {{attendeeName}}");
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save follow-up sequence" }));
+    await waitFor(() => expect(api.saveWebinarFollowUp).toHaveBeenCalledWith(
+      "webinar-1",
+      "registered_not_started",
+      expect.objectContaining({
+        purpose: "promotional",
+        subject: "Continue your webinar",
+        messageTemplate: "Hello {{attendeeName}}",
+      })
+    ));
   });
 });

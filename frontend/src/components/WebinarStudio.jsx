@@ -12,27 +12,123 @@ const MIME_TYPES = [
   "video/mp4",
 ];
 
-const drawContain = (context, source, x, y, width, height) => {
-  const sourceWidth = source.videoWidth || source.width;
-  const sourceHeight = source.videoHeight || source.height;
-  if (!sourceWidth || !sourceHeight) return;
-  const scale = Math.min(width / sourceWidth, height / sourceHeight);
-  const drawWidth = sourceWidth * scale;
-  const drawHeight = sourceHeight * scale;
-  context.drawImage(
-    source,
-    x + (width - drawWidth) / 2,
-    y + (height - drawHeight) / 2,
-    drawWidth,
-    drawHeight
-  );
+const MIN_PIP_WIDTH = 0.16;
+const MAX_PIP_WIDTH = 0.45;
+const MIN_SPLIT_RATIO = 0.25;
+const MAX_SPLIT_RATIO = 0.75;
+
+export const clampPipGeometry = (geometry, aspectRatio, shape = "rounded") => {
+  const requestedWidth = Number(geometry.width);
+  const maxWidth = Math.max(MIN_PIP_WIDTH, Math.min(
+    MAX_PIP_WIDTH,
+    shape === "circle" ? 1 / aspectRatio : aspectRatio,
+  ));
+  const width = Math.min(maxWidth, Math.max(MIN_PIP_WIDTH, Number.isFinite(requestedWidth) ? requestedWidth : 0.25));
+  const height = shape === "circle" ? width * aspectRatio : width / aspectRatio;
+  return {
+    x: Math.min(1 - width, Math.max(0, Number(geometry.x) || 0)),
+    y: Math.min(1 - height, Math.max(0, Number(geometry.y) || 0)),
+    width,
+  };
+};
+
+export const movePipGeometry = (geometry, deltaX, deltaY, aspectRatio, shape) =>
+  clampPipGeometry({
+    ...geometry,
+    x: geometry.x + deltaX,
+    y: geometry.y + deltaY,
+  }, aspectRatio, shape);
+
+export const resizePipGeometry = (geometry, width, aspectRatio, shape) =>
+  clampPipGeometry({ ...geometry, width }, aspectRatio, shape);
+
+export const getPipRect = (geometry, canvasWidth, canvasHeight, shape = "rounded") => {
+  const rect = clampPipGeometry(geometry, canvasWidth / canvasHeight, shape);
+  return {
+    x: rect.x * canvasWidth,
+    y: rect.y * canvasHeight,
+    width: rect.width * canvasWidth,
+    height: (shape === "circle"
+      ? rect.width * canvasWidth
+      : rect.width * canvasWidth * (canvasHeight / canvasWidth)),
+  };
+};
+
+export const clampSplitRatio = (ratio) => {
+  const requestedRatio = Number(ratio);
+  return Math.min(MAX_SPLIT_RATIO, Math.max(MIN_SPLIT_RATIO, Number.isFinite(requestedRatio) ? requestedRatio : 0.5));
+};
+
+export const resolvePersonCategoryIndex = (categoryLabels) => {
+  if (categoryLabels?.length) {
+    const personIndices = categoryLabels.reduce((indices, label, index) => {
+      if (/\bperson\b/i.test(label)) indices.push(index);
+      return indices;
+    }, []);
+    return personIndices.length === 1 ? personIndices[0] : null;
+  }
+  // The configured MediaPipe Selfie Segmenter defines background at 0 and person at 1.
+  return 1;
+};
+
+export const createValidatedPersonMask = (labels, width, height, personLabel) => {
+  if (!width || !height || labels.length !== width * height
+    || !Number.isInteger(personLabel) || personLabel < 0) return null;
+  const counts = new Map();
+  labels.forEach((label) => counts.set(label, (counts.get(label) || 0) + 1));
+  if (counts.size !== 2 || !counts.has(personLabel)) return null;
+  const rgba = new Uint8ClampedArray(labels.length * 4);
+  labels.forEach((label, index) => {
+    const offset = index * 4;
+    rgba[offset] = 255;
+    rgba[offset + 1] = 255;
+    rgba[offset + 2] = 255;
+    rgba[offset + 3] = label === personLabel ? 255 : 0;
+  });
+  return { data: rgba, width, height, personLabel };
+};
+
+const getCoverCrop = (sourceWidth, sourceHeight, targetWidth, targetHeight) => {
+  const sourceRatio = sourceWidth / sourceHeight;
+  const targetRatio = targetWidth / targetHeight;
+  if (sourceRatio > targetRatio) {
+    const cropWidth = sourceHeight * targetRatio;
+    return { x: (sourceWidth - cropWidth) / 2, y: 0, width: cropWidth, height: sourceHeight };
+  }
+  const cropHeight = sourceWidth / targetRatio;
+  return { x: 0, y: (sourceHeight - cropHeight) / 2, width: sourceWidth, height: cropHeight };
 };
 
 const drawCover = (context, source, x, y, width, height) => {
   const sourceWidth = source.videoWidth || source.width;
   const sourceHeight = source.videoHeight || source.height;
+  if (!sourceWidth || !sourceHeight) return null;
+  const crop = getCoverCrop(sourceWidth, sourceHeight, width, height);
+  context.drawImage(source, crop.x, crop.y, crop.width, crop.height, x, y, width, height);
+  return crop;
+};
+
+const drawAlignedMask = (context, mask, sourceWidth, sourceHeight, crop, width, height) => {
+  const scaleX = mask.width / sourceWidth;
+  const scaleY = mask.height / sourceHeight;
+  context.drawImage(
+    mask,
+    crop.x * scaleX,
+    crop.y * scaleY,
+    crop.width * scaleX,
+    crop.height * scaleY,
+    0,
+    0,
+    width,
+    height,
+  );
+};
+
+const drawContain = (context, source, x, y, width, height) => {
+  const sourceWidth = source.videoWidth || source.width;
+  const sourceHeight = source.videoHeight || source.height;
   if (!sourceWidth || !sourceHeight) return;
-  const scale = Math.max(width / sourceWidth, height / sourceHeight);
+  const scale = Math.min(width / sourceWidth, height / sourceHeight);
   const drawWidth = sourceWidth * scale;
   const drawHeight = sourceHeight * scale;
   context.drawImage(
@@ -86,10 +182,18 @@ export default function WebinarStudio({ onClose, onVideoReady }) {
   const animationRef = useRef(0);
   const previewUrlRef = useRef("");
   const settingsRef = useRef({});
+  const pipDragRef = useRef(null);
+  const segmentationFailedRef = useRef(false);
 
   const [cameraEnabled, setCameraEnabled] = useState(true);
   const [microphoneEnabled, setMicrophoneEnabled] = useState(true);
   const [pictureInPicture, setPictureInPicture] = useState(true);
+  const [layoutMode, setLayoutMode] = useState("pip");
+  const [pipGeometry, setPipGeometry] = useState({ x: 0.72, y: 0.66, width: 0.25 });
+  const [pipShape, setPipShape] = useState("rounded");
+  const [splitRatio, setSplitRatio] = useState(0.4);
+  const [presenterSide, setPresenterSide] = useState("right");
+  const [stageFill, setStageFill] = useState("#111827");
   const [backgroundMode, setBackgroundMode] = useState("original");
   const [backgroundFile, setBackgroundFile] = useState("");
   const [capturing, setCapturing] = useState(false);
@@ -108,7 +212,10 @@ export default function WebinarStudio({ onClose, onVideoReady }) {
     secure: false,
   });
 
-  settingsRef.current = { backgroundMode, pictureInPicture, cameraEnabled };
+  settingsRef.current = {
+    backgroundMode, pictureInPicture, cameraEnabled, layoutMode, pipGeometry,
+    pipShape, splitRatio, presenterSide, stageFill,
+  };
 
   useEffect(() => {
     const supportedTypes = typeof MediaRecorder !== "undefined" && typeof MediaRecorder.isTypeSupported === "function"
@@ -171,7 +278,15 @@ export default function WebinarStudio({ onClose, onVideoReady }) {
   const createMask = (categoryMask) => {
     const width = categoryMask.width;
     const height = categoryMask.height;
-    if (!width || !height) return;
+    if (!width || !height) return false;
+    const personLabel = resolvePersonCategoryIndex(segmenterRef.current?.getLabels());
+    const validatedMask = createValidatedPersonMask(
+      categoryMask.getAsUint8Array(),
+      width,
+      height,
+      personLabel,
+    );
+    if (!validatedMask) return false;
     if (!maskCanvasRef.current || maskCanvasRef.current.width !== width || maskCanvasRef.current.height !== height) {
       maskCanvasRef.current = document.createElement("canvas");
       maskCanvasRef.current.width = width;
@@ -179,16 +294,9 @@ export default function WebinarStudio({ onClose, onVideoReady }) {
       maskImageRef.current = maskCanvasRef.current.getContext("2d", { willReadFrequently: true })
         .createImageData(width, height);
     }
-    const labels = categoryMask.getAsUint8Array();
-    const pixels = maskImageRef.current.data;
-    for (let pixel = 0, offset = 0; pixel < labels.length; pixel += 1, offset += 4) {
-      const foreground = labels[pixel] > 0;
-      pixels[offset] = 255;
-      pixels[offset + 1] = 255;
-      pixels[offset + 2] = 255;
-      pixels[offset + 3] = foreground ? 255 : 0;
-    }
+    maskImageRef.current.data.set(validatedMask.data);
     maskCanvasRef.current.getContext("2d").putImageData(maskImageRef.current, 0, 0);
+    return true;
   };
 
   const prepareCapture = async () => {
@@ -229,9 +337,10 @@ export default function WebinarStudio({ onClose, onVideoReady }) {
       const sourceWidth = Number(trackSettings.width) || 1280;
       const sourceHeight = Number(trackSettings.height) || 720;
       const scale = Math.min(1, 1920 / sourceWidth, 1080 / sourceHeight);
-      canvas.width = Math.max(640, Math.round(sourceWidth * scale));
-      canvas.height = Math.max(360, Math.round(sourceHeight * scale));
+      canvas.width = Math.round(sourceWidth * scale);
+      canvas.height = Math.round(sourceHeight * scale);
 
+      segmentationFailedRef.current = false;
       if (camera && backgroundMode !== "original") {
         try {
           segmenterRef.current = await createSegmenter();
@@ -271,83 +380,145 @@ export default function WebinarStudio({ onClose, onVideoReady }) {
         if (recorder && recorder.state !== "inactive") recorder.stop();
         else cleanupCapture();
       }, { once: true });
-      const pictureWidth = Math.round(canvas.width * 0.25);
-      const pictureHeight = Math.round(pictureWidth * (canvas.height / canvas.width));
       const frame = {
         rawCamera: document.createElement("canvas"),
         blurredCamera: document.createElement("canvas"),
         foreground: document.createElement("canvas"),
       };
-      Object.values(frame).forEach((layer) => {
-        layer.width = pictureWidth;
-        layer.height = pictureHeight;
-      });
+      const ensureLayerSize = (layer, width, height) => {
+        const safeWidth = Math.max(1, Math.round(width));
+        const safeHeight = Math.max(1, Math.round(height));
+        if (layer.width !== safeWidth || layer.height !== safeHeight) {
+          layer.width = safeWidth;
+          layer.height = safeHeight;
+        }
+      };
+      const failSegmentation = (reason) => {
+        if (segmentationFailedRef.current) return;
+        segmentationFailedRef.current = true;
+        segmenterRef.current?.close();
+        segmenterRef.current = null;
+        setBackgroundMode("original");
+        setStudioNotice(`Background segmentation could not be validated (${reason}). Continuing with the original camera.`);
+      };
       const draw = (timestamp) => {
         const context = canvas.getContext("2d");
-        context.fillStyle = "#111827";
+        const settings = settingsRef.current;
+        context.fillStyle = settings.stageFill;
         context.fillRect(0, 0, canvas.width, canvas.height);
-        drawContain(context, screenVideo, 0, 0, canvas.width, canvas.height);
+        const showCamera = camera && settings.cameraEnabled && settings.pictureInPicture && cameraVideo.readyState >= 2;
+        const sideBySide = settings.layoutMode === "side-by-side" && showCamera;
+        let cameraRect = null;
+        let screenRect = { x: 0, y: 0, width: canvas.width, height: canvas.height };
+        if (sideBySide) {
+          const cameraWidth = Math.round(canvas.width * clampSplitRatio(settings.splitRatio));
+          cameraRect = {
+            x: settings.presenterSide === "left" ? 0 : canvas.width - cameraWidth,
+            y: 0,
+            width: cameraWidth,
+            height: canvas.height,
+          };
+          screenRect = {
+            x: settings.presenterSide === "left" ? cameraWidth : 0,
+            y: 0,
+            width: canvas.width - cameraWidth,
+            height: canvas.height,
+          };
+        }
+        drawContain(context, screenVideo, screenRect.x, screenRect.y, screenRect.width, screenRect.height);
 
-        if (camera && settingsRef.current.cameraEnabled && settingsRef.current.pictureInPicture && cameraVideo.readyState >= 2) {
-          const width = Math.round(canvas.width * 0.25);
-          const height = Math.round(width * (canvas.height / canvas.width));
-          const margin = Math.round(canvas.width * 0.025);
-          const left = canvas.width - width - margin;
-          const top = canvas.height - height - margin;
+        if (showCamera) {
+          if (!sideBySide) {
+            cameraRect = getPipRect(settings.pipGeometry, canvas.width, canvas.height, settings.pipShape);
+          }
           const cameraCanvas = frame.rawCamera;
+          ensureLayerSize(cameraCanvas, cameraRect.width, cameraRect.height);
           const cameraContext = cameraCanvas.getContext("2d");
+          cameraContext.clearRect(0, 0, cameraCanvas.width, cameraCanvas.height);
+          const cameraWidth = cameraVideo.videoWidth || cameraVideo.width;
+          const cameraHeight = cameraVideo.videoHeight || cameraVideo.height;
+          let cameraCrop = null;
 
-          if (settingsRef.current.backgroundMode === "original" || !segmenterRef.current) {
-            cameraContext.clearRect(0, 0, cameraCanvas.width, cameraCanvas.height);
-            drawCover(cameraContext, cameraVideo, 0, 0, cameraCanvas.width, cameraCanvas.height);
-          } else {
+          if (settings.backgroundMode !== "original" && segmenterRef.current && !segmentationFailedRef.current) {
             try {
+              let maskUpdated = false;
               segmenterRef.current.segmentForVideo(cameraVideo, timestamp, (result) => {
-                if (result.categoryMask) createMask(result.categoryMask);
-                result.close();
+                try {
+                  maskUpdated = Boolean(result.categoryMask && createMask(result.categoryMask));
+                } finally {
+                  result.close();
+                }
               });
+              if (!maskUpdated) throw new Error("the person mask was ambiguous or missing");
             } catch (segmentError) {
-              setStudioNotice(`Background segmentation stopped: ${segmentError.message}`);
-              setBackgroundMode("original");
+              failSegmentation(segmentError.message || "the model returned an invalid mask");
             }
+          }
+
+          if (settings.backgroundMode === "original" || !segmenterRef.current || segmentationFailedRef.current) {
+            cameraCrop = drawCover(cameraContext, cameraVideo, 0, 0, cameraCanvas.width, cameraCanvas.height);
+          } else {
             const layered = frame.blurredCamera;
+            const person = frame.foreground;
+            ensureLayerSize(layered, cameraCanvas.width, cameraCanvas.height);
+            ensureLayerSize(person, cameraCanvas.width, cameraCanvas.height);
             const layeredContext = layered.getContext("2d");
+            const personContext = person.getContext("2d");
             layeredContext.clearRect(0, 0, layered.width, layered.height);
             const image = backgroundImageRef.current;
-            if (settingsRef.current.backgroundMode === "virtual" && image?.complete && image.naturalWidth) {
+            if (settings.backgroundMode === "virtual" && image?.complete && image.naturalWidth) {
               drawCover(layeredContext, image, 0, 0, layered.width, layered.height);
             } else {
               layeredContext.save();
-              layeredContext.filter = "blur(18px)";
-              drawCover(layeredContext, cameraVideo, -20, -20, layered.width + 40, layered.height + 40);
+              layeredContext.filter = "blur(14px)";
+              drawCover(layeredContext, cameraVideo, -18, -18, layered.width + 36, layered.height + 36);
               layeredContext.restore();
             }
-            const person = frame.foreground;
-            const personContext = person.getContext("2d");
             personContext.clearRect(0, 0, person.width, person.height);
-            drawCover(personContext, cameraVideo, 0, 0, person.width, person.height);
-            if (maskCanvasRef.current) {
+            cameraCrop = drawCover(personContext, cameraVideo, 0, 0, person.width, person.height);
+            if (maskCanvasRef.current && cameraCrop) {
+              personContext.save();
               personContext.globalCompositeOperation = "destination-in";
-              personContext.drawImage(maskCanvasRef.current, 0, 0, person.width, person.height);
-              personContext.globalCompositeOperation = "source-over";
+              personContext.filter = "blur(1px)";
+              drawAlignedMask(
+                personContext, maskCanvasRef.current, cameraWidth, cameraHeight, cameraCrop,
+                person.width, person.height,
+              );
+              personContext.restore();
             }
             layeredContext.drawImage(person, 0, 0);
-            cameraContext.clearRect(0, 0, cameraCanvas.width, cameraCanvas.height);
             cameraContext.drawImage(layered, 0, 0);
           }
 
-          const radius = Math.max(12, Math.round(width * 0.06));
-          context.save();
-          context.beginPath();
-          context.roundRect(left, top, width, height, radius);
-          context.clip();
-          context.drawImage(cameraCanvas, left, top, width, height);
-          context.restore();
-          context.strokeStyle = "rgba(255,255,255,0.8)";
-          context.lineWidth = Math.max(2, Math.round(canvas.width * 0.003));
-          context.beginPath();
-          context.roundRect(left, top, width, height, radius);
-          context.stroke();
+          if (sideBySide) {
+            context.drawImage(cameraCanvas, cameraRect.x, cameraRect.y, cameraRect.width, cameraRect.height);
+          } else {
+            const radius = Math.max(12, Math.round(cameraRect.width * 0.06));
+            const shape = settings.pipShape;
+            context.save();
+            context.beginPath();
+            if (shape === "circle") {
+              context.ellipse(
+                cameraRect.x + cameraRect.width / 2,
+                cameraRect.y + cameraRect.height / 2,
+                cameraRect.width / 2,
+                cameraRect.height / 2,
+                0,
+                0,
+                Math.PI * 2,
+              );
+            } else if (shape === "square") {
+              context.rect(cameraRect.x, cameraRect.y, cameraRect.width, cameraRect.height);
+            } else {
+              context.roundRect(cameraRect.x, cameraRect.y, cameraRect.width, cameraRect.height, radius);
+            }
+            context.clip();
+            context.drawImage(cameraCanvas, cameraRect.x, cameraRect.y, cameraRect.width, cameraRect.height);
+            context.restore();
+            context.strokeStyle = "rgba(255,255,255,0.8)";
+            context.lineWidth = Math.max(2, Math.round(canvas.width * 0.003));
+            context.stroke();
+          }
         }
         animationRef.current = requestAnimationFrame(draw);
       };
@@ -469,9 +640,94 @@ export default function WebinarStudio({ onClose, onVideoReady }) {
     }
   };
 
+  const getCanvasAspect = () => {
+    const canvas = canvasRef.current;
+    return canvas?.height ? canvas.width / canvas.height : 16 / 9;
+  };
+
+  const handleCanvasPointerDown = (event) => {
+    const canvas = canvasRef.current;
+    const bounds = canvas?.getBoundingClientRect();
+    const settings = settingsRef.current;
+    if (!capturing || !canvas || !bounds?.width || settings.layoutMode !== "pip"
+      || !settings.cameraEnabled || !settings.pictureInPicture) return;
+    const rect = getPipRect(settings.pipGeometry, canvas.width, canvas.height, settings.pipShape);
+    const x = (event.clientX - bounds.left) * (canvas.width / bounds.width);
+    const y = (event.clientY - bounds.top) * (canvas.height / bounds.height);
+    if (x < rect.x || x > rect.x + rect.width || y < rect.y || y > rect.y + rect.height) return;
+    const handleSize = Math.max(20, rect.width * 0.1);
+    const resizing = x >= rect.x + rect.width - handleSize && y >= rect.y + rect.height - handleSize;
+    pipDragRef.current = {
+      pointerId: event.pointerId,
+      mode: resizing ? "resize" : "move",
+      startX: event.clientX,
+      startY: event.clientY,
+      geometry: clampPipGeometry(settings.pipGeometry, getCanvasAspect(), settings.pipShape),
+    };
+    canvas.setPointerCapture?.(event.pointerId);
+    event.preventDefault();
+  };
+
+  const handleCanvasPointerMove = (event) => {
+    const drag = pipDragRef.current;
+    const bounds = canvasRef.current?.getBoundingClientRect();
+    if (!drag || drag.pointerId !== event.pointerId || !bounds?.width || !bounds?.height) return;
+    const deltaX = (event.clientX - drag.startX) / bounds.width;
+    const deltaY = (event.clientY - drag.startY) / bounds.height;
+    if (drag.mode === "resize") {
+      setPipGeometry(resizePipGeometry(
+        drag.geometry,
+        drag.geometry.width + deltaX,
+        getCanvasAspect(),
+        settingsRef.current.pipShape,
+      ));
+    } else {
+      setPipGeometry(movePipGeometry(
+        drag.geometry, deltaX, deltaY, getCanvasAspect(), settingsRef.current.pipShape,
+      ));
+    }
+  };
+
+  const handleCanvasPointerEnd = (event) => {
+    if (pipDragRef.current?.pointerId !== event.pointerId) return;
+    pipDragRef.current = null;
+    canvasRef.current?.releasePointerCapture?.(event.pointerId);
+  };
+
+  const handleCanvasKeyDown = (event) => {
+    if (!capturing || settingsRef.current.layoutMode !== "pip"
+      || !settingsRef.current.cameraEnabled || !settingsRef.current.pictureInPicture) return;
+    const step = event.shiftKey ? 0.01 : 0.02;
+    const aspectRatio = getCanvasAspect();
+    const geometry = settingsRef.current.pipGeometry;
+    if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+      event.preventDefault();
+      if (event.shiftKey) {
+        setPipGeometry(resizePipGeometry(
+          geometry,
+          geometry.width + (event.key === "ArrowRight" ? step : -step),
+          aspectRatio,
+          settingsRef.current.pipShape,
+        ));
+      } else {
+        setPipGeometry(movePipGeometry(
+          geometry, event.key === "ArrowRight" ? step : -step, 0,
+          aspectRatio, settingsRef.current.pipShape,
+        ));
+      }
+    } else if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+      event.preventDefault();
+      setPipGeometry(movePipGeometry(
+        geometry, 0, event.key === "ArrowDown" ? step : -step,
+        aspectRatio, settingsRef.current.pipShape,
+      ));
+    }
+  };
+
   const supported = compatibility.screen && compatibility.recorder && compatibility.secure;
   const isRecording = recordingState === "recording";
   const isPaused = recordingState === "paused";
+  const currentPipGeometry = clampPipGeometry(pipGeometry, getCanvasAspect(), pipShape);
 
   return (
     <div className="fixed inset-0 z-[90] flex items-start justify-center overflow-y-auto bg-slate-950/80 p-3 sm:p-6">
@@ -483,9 +739,22 @@ export default function WebinarStudio({ onClose, onVideoReady }) {
         <div className="grid gap-5 p-5 lg:grid-cols-[minmax(0,1.35fr)_minmax(280px,0.65fr)]">
           <div className="space-y-3">
             {recordedBlob ? (
-              <video ref={recordedVideoRef} controls playsInline className="aspect-video w-full rounded-xl bg-black" aria-label="Recording preview" />
+              <video ref={recordedVideoRef} controls playsInline className="w-full rounded-xl bg-black" aria-label="Recording preview" />
             ) : (
-              <canvas ref={canvasRef} width="1280" height="720" className="aspect-video w-full rounded-xl bg-slate-950 object-contain" aria-label="Recording composition preview" />
+              <canvas
+                ref={canvasRef}
+                width="1280"
+                height="720"
+                tabIndex={0}
+                onPointerDown={handleCanvasPointerDown}
+                onPointerMove={handleCanvasPointerMove}
+                onPointerUp={handleCanvasPointerEnd}
+                onPointerCancel={handleCanvasPointerEnd}
+                onKeyDown={handleCanvasKeyDown}
+                style={{ touchAction: "none" }}
+                className="w-full rounded-xl bg-slate-950 focus:outline focus:outline-2 focus:outline-emerald-600"
+                aria-label="Recording composition preview. Drag the camera to move it; drag its lower-right corner to resize. Use arrow keys to move and Shift plus left or right to resize."
+              />
             )}
             <video ref={screenVideoRef} muted playsInline className="hidden" />
             <video ref={cameraVideoRef} muted playsInline className="hidden" />
@@ -517,11 +786,81 @@ export default function WebinarStudio({ onClose, onVideoReady }) {
               <h3 className="font-bold text-slate-900">Camera and background</h3>
               <label className="mt-3 flex items-center gap-2 text-sm text-slate-700"><input type="checkbox" checked={cameraEnabled} onChange={(event) => setCameraEnabled(event.target.checked)} disabled={capturing || isRecording || isPaused} /><FiCamera />Include webcam picture-in-picture</label>
               <label className="mt-2 flex items-center gap-2 text-sm text-slate-700"><input type="checkbox" checked={microphoneEnabled} onChange={(event) => setMicrophoneEnabled(event.target.checked)} disabled={capturing || isRecording || isPaused} />Include microphone</label>
-              <label className="mt-3 flex items-center gap-2 text-sm text-slate-700"><input type="checkbox" checked={pictureInPicture} onChange={(event) => setPictureInPicture(event.target.checked)} disabled={!capturing} />Show camera bubble in composition</label>
+              <label className="mt-3 flex items-center gap-2 text-sm text-slate-700"><input type="checkbox" checked={pictureInPicture} onChange={(event) => setPictureInPicture(event.target.checked)} disabled={!capturing} />Include presenter camera in composition</label>
+              <fieldset className="mt-4 space-y-3 rounded-lg bg-slate-50 p-3">
+                <legend className="px-1 text-xs font-bold text-slate-700">Composition layout</legend>
+                <div className="grid grid-cols-2 gap-2">
+                  {[["pip", "Picture-in-picture"], ["side-by-side", "Side by side"]].map(([value, label]) => (
+                    <button
+                      key={value}
+                      type="button"
+                      aria-pressed={layoutMode === value}
+                      onClick={() => setLayoutMode(value)}
+                      className={`rounded-lg border px-2 py-2 text-xs font-semibold ${layoutMode === value ? "border-emerald-600 bg-emerald-50 text-emerald-900" : "border-slate-200 bg-white text-slate-600"}`}
+                    >{label}</button>
+                  ))}
+                </div>
+                {layoutMode === "pip" ? (
+                  <div className="space-y-3">
+                    <label className="block text-xs font-semibold text-slate-600">
+                      Camera shape
+                      <select value={pipShape} onChange={(event) => {
+                        const shape = event.target.value;
+                        setPipShape(shape);
+                        setPipGeometry((current) => clampPipGeometry(current, getCanvasAspect(), shape));
+                      }} className="mt-1 block w-full rounded-lg border border-slate-300 bg-white p-2 text-sm">
+                        <option value="circle">Circle</option>
+                        <option value="rounded">Rounded rectangle</option>
+                        <option value="square">Square-corner rectangle</option>
+                      </select>
+                    </label>
+                    <label className="block text-xs font-semibold text-slate-600">
+                      Camera size
+                      <input aria-label="Camera size" type="range" min="16" max="45" value={Math.round(currentPipGeometry.width * 100)} onChange={(event) => setPipGeometry((current) => resizePipGeometry(current, Number(event.target.value) / 100, getCanvasAspect(), pipShape))} className="mt-1 w-full" />
+                      <span className="font-normal">{Math.round(currentPipGeometry.width * 100)}% of canvas width</span>
+                    </label>
+                    <div className="grid grid-cols-2 gap-3">
+                      <label className="text-xs font-semibold text-slate-600">
+                        Horizontal position
+                        <input aria-label="Camera horizontal position" type="range" min="0" max={Math.round((1 - currentPipGeometry.width) * 100)} value={Math.round(currentPipGeometry.x * 100)} onChange={(event) => setPipGeometry((current) => clampPipGeometry({ ...current, x: Number(event.target.value) / 100 }, getCanvasAspect(), pipShape))} className="mt-1 w-full" />
+                      </label>
+                      <label className="text-xs font-semibold text-slate-600">
+                        Vertical position
+                        <input aria-label="Camera vertical position" type="range" min="0" max={Math.round((1 - (pipShape === "circle" ? currentPipGeometry.width * getCanvasAspect() : currentPipGeometry.width / getCanvasAspect())) * 100)} value={Math.round(currentPipGeometry.y * 100)} onChange={(event) => setPipGeometry((current) => clampPipGeometry({ ...current, y: Number(event.target.value) / 100 }, getCanvasAspect(), pipShape))} className="mt-1 w-full" />
+                      </label>
+                    </div>
+                    <p className="text-[11px] leading-4 text-slate-500">Drag the camera in the preview; use its lower-right corner to resize. Keyboard: focus the preview, use arrow keys to move and Shift + left/right to resize.</p>
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    <label className="block text-xs font-semibold text-slate-600">
+                      Presenter panel width
+                      <input aria-label="Presenter panel width" type="range" min="25" max="75" value={Math.round(splitRatio * 100)} onChange={(event) => setSplitRatio(clampSplitRatio(Number(event.target.value) / 100))} className="mt-1 w-full" />
+                      <span className="font-normal">{Math.round(splitRatio * 100)}% · presentation gets {Math.round((1 - splitRatio) * 100)}%</span>
+                    </label>
+                    <label className="block text-xs font-semibold text-slate-600">
+                      Presenter side
+                      <select value={presenterSide} onChange={(event) => setPresenterSide(event.target.value)} className="mt-1 block w-full rounded-lg border border-slate-300 bg-white p-2 text-sm">
+                        <option value="left">Left</option>
+                        <option value="right">Right</option>
+                      </select>
+                    </label>
+                  </div>
+                )}
+                <label className="block text-xs font-semibold text-slate-600">
+                  Stage fill
+                  <select value={stageFill} onChange={(event) => setStageFill(event.target.value)} className="mt-1 block w-full rounded-lg border border-slate-300 bg-white p-2 text-sm">
+                    <option value="#111827">Neutral slate</option>
+                    <option value="#064e3b">Branded emerald</option>
+                    <option value="#1e3a8a">Branded blue</option>
+                  </select>
+                </label>
+              </fieldset>
               <div className="mt-3 grid grid-cols-3 gap-2">
-                {[["original", "Original"], ["blur", "Blur"], ["virtual", "Virtual image"]].map(([value, label]) => <button key={value} type="button" disabled={!cameraEnabled || !capturing && starting} onClick={() => setBackgroundMode(value)} className={`rounded-lg border px-2 py-2 text-xs font-semibold ${backgroundMode === value ? "border-emerald-600 bg-emerald-50 text-emerald-900" : "border-slate-200 text-slate-600"}`}>{label}</button>)}
+                {[["original", "Original"], ["blur", "Blur background"], ["virtual", "Virtual image"]].map(([value, label]) => <button key={value} type="button" disabled={!cameraEnabled || !capturing && starting} onClick={() => { segmentationFailedRef.current = false; setBackgroundMode(value); }} className={`rounded-lg border px-2 py-2 text-xs font-semibold ${backgroundMode === value ? "border-emerald-600 bg-emerald-50 text-emerald-900" : "border-slate-200 text-slate-600"}`}>{label}</button>)}
               </div>
               {backgroundMode === "virtual" && <label className="mt-3 block text-xs font-semibold text-slate-600">Choose virtual background<input type="file" accept="image/*" onChange={(event) => chooseBackground(event.target.files?.[0])} className="mt-1 block w-full text-xs" />{backgroundFile && <span className="mt-1 block font-normal">{backgroundFile}</span>}</label>}
+              <p className="mt-2 text-[11px] leading-4 text-slate-500">Background replacement is applied behind the presenter only. Ambiguous person masks fall back to the original camera.</p>
               {capturing && backgroundMode !== "original" && !segmenterRef.current && <p className="mt-2 text-xs text-slate-500">Preparing background segmentation…</p>}
             </div>
           </aside>

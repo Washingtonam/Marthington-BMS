@@ -39,15 +39,23 @@ Webinar URLs use the frontend hash route `/#/live/:slug`. Sessions are automated
 | `PUT` | `/api/super-admin/webinars/:id` | BMS super-admin token | Update webinar configuration |
 | `DELETE` | `/api/super-admin/webinars/:id` | BMS super-admin token | Delete a webinar and its attendee records |
 | `GET` | `/api/super-admin/webinars/:id/attendees` | BMS super-admin token | Read registered attendee details and viewer questions |
+| `GET` | `/api/super-admin/webinars/:id/follow-ups` | BMS super-admin token | Read attendee-stage counts, sequence configuration, and delivery status counts |
+| `PUT` | `/api/super-admin/webinars/:id/follow-ups/:segment` | BMS super-admin token | Save or disable a segment sequence; segments are `registered_not_started`, `started_not_completed`, `completed_unpaid`, `checkout_started_unpaid`, and `paid` |
+| `POST` | `/api/super-admin/webinars/:id/follow-ups/:segment/test` | BMS super-admin token | Send a test rendering of the saved sequence to a specified address |
 | `GET` | `/api/webinars/public/:slug` | Public | Read active webinar details; Paystack offer destinations are omitted |
-| `POST` | `/api/webinars/public/:slug/register` | Public | Register with `{ "fullName": "...", "email": "...", "whatsapp": "..." }`; returns `attendeeId` and a private attendee token |
+| `POST` | `/api/webinars/public/:slug/register` | Public | Register with `{ "fullName": "...", "email": "...", "whatsapp": "...", "promotionalConsent": false }`; consent is optional and defaults to false. Returns `attendeeId` and a private attendee token |
+| `POST` | `/api/webinars/public/:slug/activity` | Attendee token header | Record `session_started`, `progress`, `session_completed`, or `offer_viewed` engagement. Playback activity never changes payment status |
 | `POST` | `/api/webinars/public/:slug/message` | Attendee token header | Submit `{ "attendeeId": "...", "text": "...", "timestampSec": 0 }` with `x-webinar-attendee-token` |
 | `POST` | `/api/webinars/public/:slug/heartbeat` | Attendee token header | Update active viewing presence |
 | `GET` | `/api/webinars/public/:slug/presence` | Public | Read the real active viewer count |
 | `POST` | `/api/webinars/public/:slug/initialize-payment` | Attendee token header | Initialize the configured Paystack offer; amount is validated server-side |
 | `GET` | `/api/webinars/public/:slug/verify-access/:attendeeId` | Attendee token header | Verify payment status and reveal the offer destination only after confirmation |
+| `GET` | `/api/webinars/unsubscribe?token=...` | Signed webinar unsubscribe token | Display a confirmation page; GET does not change subscription state |
+| `POST` | `/api/webinars/unsubscribe` | Signed token in URL-encoded `token` form field | Confirm unsubscribe and suppress future webinar promotional email for that address |
 
-Webinar payment webhooks reuse the signed Paystack webhook. Reconciliation checks the webinar, attendee, configured NGN amount, currency, and reference. Studio recordings use browser screen/camera/microphone permissions and are uploaded as WebM videos.
+Webinar payment webhooks reuse the signed Paystack webhook. Reconciliation checks the webinar, attendee, configured NGN amount, currency, and reference. The public access-verification endpoint only reads the reconciled status; it never marks an attendee as paid. Studio recordings use browser screen/camera/microphone permissions and are uploaded as WebM videos.
+
+Webinar follow-up sequences are separate from BMS user campaigns because webinar attendees are not necessarily `User` records. Registration records explicit optional promotional consent; a lead-specific suppression record protects unsubscribe choices, and BMS `EmailPreference` opt-outs are checked before promotional sends. Paid-stage sequences are operational only. The minute scheduler queues idempotent delivery records, processes a bounded batch, retries failures up to three times with backoff, caps promotional frequency at one message per email per 24 hours, and rechecks the attendee stage, payment, consent, unsubscribe, webinar status, and BMS preference immediately before sending. Paid status remains payment-verified server-side; playback progress is engagement data only. Templates support `{{attendeeName}}`, `{{webinarTitle}}`, `{{presenterName}}`, `{{shareLink}}`, and `{{resumeLink}}`. Configure `PUBLIC_API_URL` (or `BACKEND_URL`) to the public API origin so unsubscribe links resolve correctly.
 
 ## Marthington Storefront
 

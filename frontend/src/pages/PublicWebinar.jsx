@@ -4,6 +4,7 @@ import {
   getPublicWebinar,
   initializeWebinarPayment,
   postWebinarMessage,
+  recordWebinarActivity,
   registerWebinarAttendee,
   verifyWebinarAccess,
   webinarHeartbeat,
@@ -28,9 +29,16 @@ export default function PublicWebinar() {
   const [searchParams] = useSearchParams();
   const videoRef = useRef(null);
   const lastAcceptedTime = useRef(0);
+  const lastProgressReportedAt = useRef(0);
+  const offerReported = useRef(false);
   const [webinar, setWebinar] = useState(null);
   const [attendee, setAttendee] = useState(null);
-  const [registration, setRegistration] = useState({ fullName: "", email: "", whatsapp: "" });
+  const [registration, setRegistration] = useState({
+    fullName: "",
+    email: "",
+    whatsapp: "",
+    promotionalConsent: false,
+  });
   const [currentTime, setCurrentTime] = useState(0);
   const [remainingSeconds, setRemainingSeconds] = useState(0);
   const [activeViewerCount, setActiveViewerCount] = useState(0);
@@ -47,6 +55,18 @@ export default function PublicWebinar() {
   const sessionKey = `marthington-webinar:${slug}`;
   const sessionStartAt = attendee?.startAt ? new Date(attendee.startAt).getTime() : 0;
   const offer = webinar?.offer;
+
+  const reportActivity = async (event, playbackSec = 0) => {
+    if (!attendee) return;
+    try {
+      await recordWebinarActivity(slug, attendee.attendeeId, attendee.attendeeToken, {
+        event,
+        playbackSec: Math.floor(Number(playbackSec) || 0),
+      });
+    } catch (activityError) {
+      setError(activityError.message || "Session activity could not be saved.");
+    }
+  };
 
   useEffect(() => {
     let active = true;
@@ -172,6 +192,8 @@ export default function PublicWebinar() {
       setAttendee(session);
       setCurrentTime(0);
       lastAcceptedTime.current = 0;
+      lastProgressReportedAt.current = 0;
+      offerReported.current = false;
       setMessages([]);
     } catch (registerError) {
       setError(registerError.message || "Registration failed. Please try again.");
@@ -183,11 +205,13 @@ export default function PublicWebinar() {
   const startSession = () => {
     setMuted(true);
     setRoomStarted(true);
+    void reportActivity("session_started", currentTime);
   };
 
   const startSessionWithAudio = () => {
     setMuted(false);
     setRoomStarted(true);
+    void reportActivity("session_started", currentTime);
   };
 
   useEffect(() => {
@@ -230,7 +254,23 @@ export default function PublicWebinar() {
     } catch {
       setError("Playback progress could not be saved in this browser.");
     }
+    if (elapsedSeconds - lastProgressReportedAt.current >= 15) {
+      lastProgressReportedAt.current = elapsedSeconds;
+      void reportActivity("progress", elapsedSeconds);
+    }
   };
+
+  const handleVideoEnded = () => {
+    const video = videoRef.current;
+    if (!video) return;
+    void reportActivity("session_completed", video.currentTime);
+  };
+
+  useEffect(() => {
+    if (!attendee || !roomStarted || !offerVisible || offerReported.current) return;
+    offerReported.current = true;
+    void reportActivity("offer_viewed", currentTime);
+  }, [attendee, currentTime, offerVisible, roomStarted]);
 
   const preventSeeking = () => {
     const video = videoRef.current;
@@ -313,6 +353,15 @@ export default function PublicWebinar() {
               <label className="block text-sm font-medium text-slate-300">Full name<input required autoComplete="name" value={registration.fullName} onChange={(event) => setRegistration({ ...registration, fullName: event.target.value })} className="mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-3 text-white outline-none focus:border-emerald-500" /></label>
               <label className="block text-sm font-medium text-slate-300">Email<input required type="email" autoComplete="email" value={registration.email} onChange={(event) => setRegistration({ ...registration, email: event.target.value })} className="mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-3 text-white outline-none focus:border-emerald-500" /></label>
               <label className="block text-sm font-medium text-slate-300">WhatsApp number<input required type="tel" autoComplete="tel" value={registration.whatsapp} onChange={(event) => setRegistration({ ...registration, whatsapp: event.target.value })} className="mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-3 text-white outline-none focus:border-emerald-500" /></label>
+              <label className="flex items-start gap-2 text-xs leading-5 text-slate-400">
+                <input
+                  type="checkbox"
+                  checked={registration.promotionalConsent}
+                  onChange={(event) => setRegistration({ ...registration, promotionalConsent: event.target.checked })}
+                  className="mt-1 accent-emerald-500"
+                />
+                <span>Yes, email me promotional webinar follow-ups and relevant offers. This is optional; you can unsubscribe at any time.</span>
+              </label>
               {error && <p role="alert" className="rounded-lg bg-rose-950 px-3 py-2 text-sm text-rose-200">{error}</p>}
               <button type="submit" disabled={submitting} className="w-full rounded-xl bg-emerald-500 px-4 py-3 font-bold text-emerald-950 transition hover:bg-emerald-400 disabled:opacity-60">{submitting ? "Registering…" : "Register and continue"}</button>
               <p className="text-center text-xs text-slate-500">This is an automated webinar session, not a live broadcast.</p>
@@ -358,6 +407,7 @@ export default function PublicWebinar() {
                   muted={muted}
                   onLoadedMetadata={handleVideoLoaded}
                   onTimeUpdate={handleVideoTime}
+                  onEnded={handleVideoEnded}
                   onSeeking={preventSeeking}
                   onContextMenu={(event) => event.preventDefault()}
                   className="aspect-video w-full object-contain"

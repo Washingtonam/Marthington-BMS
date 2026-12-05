@@ -21,6 +21,17 @@ const webinarAttendeeSchema = new mongoose.Schema(
       default: "not_required",
     },
     paystackReference: { type: String, default: "", trim: true, maxlength: 120 },
+    paidAt: { type: Date, default: null },
+    promotionalConsent: { type: Boolean, default: false },
+    promotionalConsentAt: { type: Date, default: null },
+    promotionalUnsubscribedAt: { type: Date, default: null },
+    sessionStartedAt: { type: Date, default: null },
+    sessionCompletedAt: { type: Date, default: null },
+    lastProgressAt: { type: Date, default: null },
+    lastProgressSec: { type: Number, default: 0, min: 0 },
+    offerViewedAt: { type: Date, default: null },
+    checkoutStartedAt: { type: Date, default: null },
+    lastPromotionalEmailAt: { type: Date, default: null },
     attendeeTokenHash: { type: String, required: true, select: false },
     lastSeenAt: { type: Date, default: Date.now, index: true },
     messages: { type: [messageSchema], default: [] },
@@ -29,5 +40,9 @@ const webinarAttendeeSchema = new mongoose.Schema(
 );
 
 webinarAttendeeSchema.index({ webinarId: 1, email: 1 }, { unique: true });
+webinarAttendeeSchema.index({ webinarId: 1, paymentStatus: 1, sessionStartedAt: 1, sessionCompletedAt: 1 });
+webinarAttendeeSchema.index({ webinarId: 1, checkoutStartedAt: 1, paidAt: 1 });
+webinarAttendeeSchema.index({ email: 1, lastPromotionalEmailAt: 1 });
+webinarAttendeeSchema.index({ promotionalConsent: 1, promotionalUnsubscribedAt: 1 });
 
 export default mongoose.model("WebinarAttendee", webinarAttendeeSchema);

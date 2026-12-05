@@ -11,12 +11,20 @@ import {
   listAttendees,
   listWebinars,
   postMessage,
+  recordAttendeeActivity,
   registerAttendee,
   updateWebinar,
   uploadVideo,
   verifyAccess,
 } from "./webinar.controller.js";
 import { uploadWebinarVideo } from "./webinar.upload.js";
+import {
+  getFollowUpOverview,
+  saveFollowUpSequence,
+  sendFollowUpTest,
+  showWebinarUnsubscribe,
+  unsubscribeWebinarAttendee,
+} from "./webinarFollowUp.controller.js";
 
 const router = express.Router();
 const asyncRoute = (handler) => (req, res, next) =>
@@ -42,16 +50,22 @@ const withUploadError = (req, res, next) => {
 router.post("/super-admin/webinars/upload-video", protect, onlySuperAdmin, withUploadError, uploadVideo);
 router.get("/super-admin/webinars", protect, onlySuperAdmin, asyncRoute(listWebinars));
 router.post("/super-admin/webinars", protect, onlySuperAdmin, asyncRoute(createWebinar));
+router.get("/super-admin/webinars/:id/follow-ups", protect, onlySuperAdmin, asyncRoute(getFollowUpOverview));
+router.put("/super-admin/webinars/:id/follow-ups/:segment", protect, onlySuperAdmin, asyncRoute(saveFollowUpSequence));
+router.post("/super-admin/webinars/:id/follow-ups/:segment/test", protect, onlySuperAdmin, asyncRoute(sendFollowUpTest));
 router.get("/super-admin/webinars/:id/attendees", protect, onlySuperAdmin, asyncRoute(listAttendees));
 router.put("/super-admin/webinars/:id", protect, onlySuperAdmin, asyncRoute(updateWebinar));
 router.delete("/super-admin/webinars/:id", protect, onlySuperAdmin, asyncRoute(deleteWebinar));
 
 router.get("/webinars/public/:slug", asyncRoute(getPublicWebinar));
 router.post("/webinars/public/:slug/register", asyncRoute(registerAttendee));
+router.post("/webinars/public/:slug/activity", asyncRoute(recordAttendeeActivity));
 router.post("/webinars/public/:slug/message", asyncRoute(postMessage));
 router.post("/webinars/public/:slug/heartbeat", asyncRoute(heartbeat));
 router.get("/webinars/public/:slug/presence", asyncRoute(getPublicPresence));
 router.post("/webinars/public/:slug/initialize-payment", asyncRoute(initializeWebinarPayment));
 router.get("/webinars/public/:slug/verify-access/:attendeeId", asyncRoute(verifyAccess));
+router.get("/webinars/unsubscribe", asyncRoute(showWebinarUnsubscribe));
+router.post("/webinars/unsubscribe", express.urlencoded({ extended: false, limit: "4kb" }), asyncRoute(unsubscribeWebinarAttendee));
 
 export default router;

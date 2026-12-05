@@ -31,6 +31,7 @@ import { getSubscriptionRecipients, processEmailCampaignById } from "../../jobs/
 import SubscriptionPayment from "../payments/subscriptionPayment.model.js";
 import { buildRevenueWindow, calculatePercentChange, resolveRevenueRange } from "./adminRevenue.utils.js";
 import { defaultCommissionSchedule, validateCommissionSchedule } from "../affiliates/commissionSchedule.js";
+import { stopPromotionalFollowUpsByEmail } from "../webinars/webinarFollowUp.service.js";
 
 const subscriptionEmailAudiences = [
   "subscription_all",
@@ -1547,21 +1548,27 @@ const unsubscribeReportSubscription = async (req, res) => {
 };
 
 const unsubscribeCampaignEmail = async (req, res) => {
+  let decoded;
   try {
-    const decoded = jwt.verify(req.query.token, process.env.JWT_SECRET);
+    decoded = jwt.verify(req.query.token, process.env.JWT_SECRET);
     if (decoded.purpose !== "campaign-unsubscribe" || !decoded.userId) {
       return res.status(400).send("Invalid unsubscribe link");
     }
-
+  } catch {
+    return res.status(400).send("This unsubscribe link is invalid or expired.");
+  }
+  try {
     await EmailPreference.findOneAndUpdate(
       { user: decoded.userId },
       { user: decoded.userId, marketingOptOut: true, optedOutAt: new Date(), source: "unsubscribe_link" },
       { upsert: true, new: true, setDefaultsOnInsert: true }
     );
-
-    res.send("You have been unsubscribed from promotional emails.");
+    const user = await User.findById(decoded.userId).select("email").lean();
+    if (user?.email) await stopPromotionalFollowUpsByEmail(user.email);
+    return res.send("You have been unsubscribed from promotional emails.");
   } catch (err) {
-    res.status(400).send("This unsubscribe link is invalid or expired.");
+    console.error("Could not apply campaign unsubscribe:", err.message);
+    return res.status(500).send("Your unsubscribe could not be completed. Please try again.");
   }
 };
 
@@ -1720,13 +1727,16 @@ const updateEmailPreference = async (req, res) => {
   try {
     const { marketingOptOut } = req.body;
     if (typeof marketingOptOut !== "boolean") return res.status(400).json({ message: "marketingOptOut must be boolean" });
-    const user = await User.findById(req.params.userId).select("_id");
+    const user = await User.findById(req.params.userId).select("_id email");
     if (!user) return res.status(404).json({ message: "User not found" });
     const preference = await EmailPreference.findOneAndUpdate(
       { user: user._id },
       { user: user._id, marketingOptOut, optedOutAt: marketingOptOut ? new Date() : null, source: "admin" },
       { upsert: true, new: true, setDefaultsOnInsert: true }
     ).lean();
+    if (marketingOptOut && user.email) {
+      await stopPromotionalFollowUpsByEmail(user.email);
+    }
     res.json({ preference });
   } catch (err) {
     res.status(500).json({ message: err.message });

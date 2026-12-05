@@ -19,6 +19,21 @@ export const deleteWebinar = (id) => request(`/super-admin/webinars/${encodeURIC
 export const listWebinarAttendees = (id) =>
   request(`/super-admin/webinars/${encodeURIComponent(id)}/attendees`);
 
+export const getWebinarFollowUps = (id) =>
+  request(`/super-admin/webinars/${encodeURIComponent(id)}/follow-ups`);
+
+export const saveWebinarFollowUp = (id, segment, payload) =>
+  request(`/super-admin/webinars/${encodeURIComponent(id)}/follow-ups/${encodeURIComponent(segment)}`, {
+    method: "PUT",
+    body: JSON.stringify(payload),
+  });
+
+export const sendWebinarFollowUpTest = (id, segment, email) =>
+  request(`/super-admin/webinars/${encodeURIComponent(id)}/follow-ups/${encodeURIComponent(segment)}/test`, {
+    method: "POST",
+    body: JSON.stringify({ email }),
+  });
+
 export const uploadWebinarVideo = (file, onProgress = () => {}) => new Promise((resolve, reject) => {
   const formData = new FormData();
   formData.append("video", file);
@@ -55,6 +70,13 @@ export const registerWebinarAttendee = (slug, payload) =>
   request(`/webinars/public/${encodeURIComponent(slug)}/register`, {
     method: "POST",
     body: JSON.stringify(payload),
+  });
+
+export const recordWebinarActivity = (slug, attendeeId, attendeeToken, payload) =>
+  request(`/webinars/public/${encodeURIComponent(slug)}/activity`, {
+    method: "POST",
+    headers: { "x-webinar-attendee-token": attendeeToken },
+    body: JSON.stringify({ ...payload, attendeeId }),
   });
 
 export const postWebinarMessage = (slug, attendeeId, attendeeToken, payload) =>

@@ -10,7 +10,12 @@ import {
   slugifyWebinar,
   toPublicWebinar,
 } from "./webinar.utils.js";
-import { initializePayment, verifyPayment } from "../payments/paystack.service.js";
+import { initializePayment } from "../payments/paystack.service.js";
+import { stopPromotionalFollowUps } from "./webinarFollowUp.service.js";
+import { FOLLOW_UP_SEGMENT_LABELS, getAttendeeSegment } from "./webinarFollowUp.utils.js";
+import WebinarFollowUpDelivery from "./webinarFollowUpDelivery.model.js";
+import WebinarFollowUpSequence from "./webinarFollowUpSequence.model.js";
+import WebinarEmailSuppression from "./webinarEmailSuppression.model.js";
 
 const publicWebinarFilter = { isActive: true };
 const maxMessageLength = 1000;
@@ -18,7 +23,7 @@ const maxMessageLength = 1000;
 const getActiveWebinar = async (slug) =>
   Webinar.findOne({ slug: slugifyWebinar(slug), ...publicWebinarFilter });
 
-const getAttendeeSession = async (webinarId, attendeeId, token) => {
+export const getAttendeeSession = async (webinarId, attendeeId, token) => {
   if (!mongoose.isValidObjectId(attendeeId) || typeof token !== "string" || token.length < 20) {
     return null;
   }
@@ -204,7 +209,11 @@ export const deleteWebinar = async (req, res) => {
   }
   const webinar = await Webinar.findByIdAndDelete(req.params.id);
   if (!webinar) return res.status(404).json({ message: "Webinar not found." });
-  await WebinarAttendee.deleteMany({ webinarId: webinar._id });
+  await Promise.all([
+    WebinarAttendee.deleteMany({ webinarId: webinar._id }),
+    WebinarFollowUpSequence.deleteMany({ webinarId: webinar._id }),
+    WebinarFollowUpDelivery.deleteMany({ webinarId: webinar._id }),
+  ]);
   return res.json({ deleted: true });
 };
 
@@ -215,11 +224,20 @@ export const listAttendees = async (req, res) => {
   const webinar = await Webinar.findById(req.params.id).select("_id");
   if (!webinar) return res.status(404).json({ message: "Webinar not found." });
   const attendees = await WebinarAttendee.find({ webinarId: webinar._id })
-    .select("fullName email whatsapp paymentStatus paystackReference messages createdAt updatedAt")
+    .select("fullName email whatsapp paymentStatus paystackReference messages createdAt updatedAt promotionalConsent promotionalConsentAt promotionalUnsubscribedAt sessionStartedAt sessionCompletedAt checkoutStartedAt paidAt")
     .sort({ createdAt: -1 })
     .limit(1000)
     .lean();
-  return res.json({ attendees });
+  return res.json({
+    attendees: attendees.map((attendee) => {
+      const currentSegment = getAttendeeSegment(attendee);
+      return {
+        ...attendee,
+        currentSegment,
+        currentSegmentLabel: FOLLOW_UP_SEGMENT_LABELS[currentSegment],
+      };
+    }),
+  });
 };
 
 export const getPublicWebinar = async (req, res) => {
@@ -235,6 +253,7 @@ export const registerAttendee = async (req, res) => {
   const fullName = typeof req.body?.fullName === "string" ? req.body.fullName.trim() : "";
   const email = typeof req.body?.email === "string" ? req.body.email.trim().toLowerCase() : "";
   const whatsapp = typeof req.body?.whatsapp === "string" ? req.body.whatsapp.trim() : "";
+  const promotionalConsent = req.body?.promotionalConsent === true;
   if (!fullName || fullName.length > 160 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254 || !whatsapp || whatsapp.length > 40) {
     return res.status(400).json({ message: "Enter a valid name, email address, and WhatsApp number." });
   }
@@ -257,12 +276,81 @@ export const registerAttendee = async (req, res) => {
     },
     { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true }
   ).select("_id createdAt");
+  const suppression = await WebinarEmailSuppression.findOne({ email }).lean();
+  if (suppression) {
+    await WebinarAttendee.updateOne(
+      { _id: attendee._id, promotionalUnsubscribedAt: null },
+      { $set: { promotionalUnsubscribedAt: suppression.unsubscribedAt } }
+    );
+  } else if (promotionalConsent) {
+    await WebinarAttendee.updateOne(
+      { _id: attendee._id, promotionalUnsubscribedAt: null, promotionalConsent: false },
+      { $set: { promotionalConsent: true, promotionalConsentAt: registeredAt } }
+    );
+  }
 
   return res.status(201).json({
     attendeeId: attendee._id,
     attendeeToken,
     registeredAt,
   });
+};
+
+export const recordAttendeeActivity = async (req, res) => {
+  const webinar = await getActiveWebinar(req.params.slug);
+  if (!webinar) return res.status(404).json({ message: "This webinar is not available." });
+  const attendee = await getAttendeeSession(
+    webinar._id,
+    req.body?.attendeeId,
+    req.headers["x-webinar-attendee-token"]
+  );
+  if (!attendee) return res.status(401).json({ message: "Register again to continue watching." });
+
+  const event = req.body?.event;
+  const playbackSec = Number(req.body?.playbackSec);
+  const durationSec = Number(webinar.videoDurationSec);
+  const maxPlaybackSec = Number.isFinite(durationSec) && durationSec > 0
+    ? durationSec + 5
+    : 24 * 60 * 60;
+  if (
+    !["session_started", "progress", "session_completed", "offer_viewed"].includes(event)
+    || !Number.isFinite(playbackSec)
+    || playbackSec < 0
+    || playbackSec > maxPlaybackSec
+  ) {
+    return res.status(400).json({ message: "Invalid webinar activity." });
+  }
+  if (event === "session_completed" && Number.isFinite(durationSec) && durationSec > 0
+    && playbackSec < Math.max(0, durationSec - Math.max(10, durationSec * 0.1))) {
+    return res.status(400).json({ message: "The session must reach its end before completion is recorded." });
+  }
+  if (event === "offer_viewed" && (!webinar.offer?.enabled || playbackSec < webinar.offer.revealAtSec)) {
+    return res.status(400).json({ message: "The offer is not available at this playback position." });
+  }
+
+  const now = new Date();
+  const update = { $set: { lastSeenAt: now } };
+  if (!attendee.sessionStartedAt && event !== "session_started") {
+    update.$set.sessionStartedAt = now;
+  } else if (event === "session_started" && !attendee.sessionStartedAt) {
+    update.$set.sessionStartedAt = now;
+  }
+  if (event === "progress" || event === "session_completed") {
+    update.$set.lastProgressAt = now;
+    update.$max = { lastProgressSec: Math.floor(playbackSec) };
+  }
+  const reachedCompletion = Number.isFinite(durationSec) && durationSec > 0
+    && playbackSec >= Math.max(0, durationSec - Math.max(10, durationSec * 0.1));
+  if ((event === "session_completed" || (event === "progress" && reachedCompletion))
+    && !attendee.sessionCompletedAt) {
+    update.$set.sessionCompletedAt = now;
+  }
+  if ((event === "offer_viewed" || (event === "progress" && webinar.offer?.enabled
+    && playbackSec >= webinar.offer.revealAtSec)) && !attendee.offerViewedAt) {
+    update.$set.offerViewedAt = now;
+  }
+  await WebinarAttendee.updateOne({ _id: attendee._id }, update);
+  return res.json({ recorded: true });
 };
 
 export const postMessage = async (req, res) => {
@@ -344,6 +432,10 @@ export const initializeWebinarPayment = async (req, res) => {
       },
     });
     await WebinarAttendee.updateOne(
+      { _id: attendee._id, paymentStatus: { $ne: "paid" }, checkoutStartedAt: null },
+      { $set: { checkoutStartedAt: new Date() } }
+    );
+    await WebinarAttendee.updateOne(
       { _id: attendee._id, paymentStatus: { $ne: "paid" } },
       { $set: { paymentStatus: "pending" } }
     );
@@ -384,16 +476,30 @@ export const processWebinarPayment = async (paymentData) => {
     throw new Error("Webinar payment amount or currency does not match the offer.");
   }
   if (attendee.paymentStatus === "paid") {
-    if (attendee.paystackReference === paymentData.reference) return attendee;
+    if (attendee.paystackReference === paymentData.reference) {
+      await stopPromotionalFollowUps({
+        attendeeId: attendee._id,
+        email: attendee.email,
+        reason: "paid",
+      });
+      return attendee;
+    }
     throw new Error("A different payment reference has already unlocked this attendee.");
   }
 
   const updated = await WebinarAttendee.findOneAndUpdate(
     { _id: attendee._id, paymentStatus: { $ne: "paid" } },
-    { $set: { paymentStatus: "paid", paystackReference: paymentData.reference } },
+    { $set: { paymentStatus: "paid", paystackReference: paymentData.reference, paidAt: new Date() } },
     { new: true }
   );
-  if (updated) return updated;
+  if (updated) {
+    await stopPromotionalFollowUps({
+      attendeeId: updated._id,
+      email: updated.email,
+      reason: "paid",
+    });
+    return updated;
+  }
   const latest = await WebinarAttendee.findById(attendee._id);
   if (latest?.paystackReference === paymentData.reference && latest.paymentStatus === "paid") return latest;
   throw new Error("Webinar payment was already reconciled with another reference.");
@@ -402,30 +508,12 @@ export const processWebinarPayment = async (paymentData) => {
 export const verifyAccess = async (req, res) => {
   const webinar = await getActiveWebinar(req.params.slug);
   if (!webinar) return res.status(404).json({ message: "This webinar is not available." });
-  let attendee = await getAttendeeSession(
+  const attendee = await getAttendeeSession(
     webinar._id,
     req.params.attendeeId,
     req.headers["x-webinar-attendee-token"]
   );
   if (!attendee) return res.status(401).json({ message: "Register again to verify access." });
-
-  const reference = typeof req.query.reference === "string" ? req.query.reference.trim() : "";
-  if (attendee.paymentStatus !== "paid" && reference) {
-    if (!/^[A-Za-z0-9._-]{1,100}$/.test(reference)) {
-      return res.status(400).json({ message: "Invalid Paystack reference." });
-    }
-    const payment = await verifyPayment(reference);
-    if (
-      payment.status === "success"
-      && payment.reference === reference
-      && payment.metadata?.type === "webinar_offer"
-      && String(payment.metadata.webinarId) === String(webinar._id)
-      && String(payment.metadata.attendeeId) === String(attendee._id)
-    ) {
-      await processWebinarPayment(payment);
-      attendee = await WebinarAttendee.findById(attendee._id);
-    }
-  }
   if (attendee.paymentStatus !== "paid") return res.json({ unlocked: false });
   return res.json({
     unlocked: true,
