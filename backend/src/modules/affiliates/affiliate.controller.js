@@ -6,26 +6,28 @@ import WithdrawalHistory from "./withdrawalHistory.model.js";
 import AffiliateClick from "./affiliateClick.model.js";
 import SystemSettings from "../admin/systemSettings.model.js";
 import { defaultCommissionSchedule } from "./commissionSchedule.js";
+import { getPartnerStatus, isActivePartner } from "../partners/partner.utils.js";
 
 const activateAgentMode = async (req, res) => {
   try {
     const affiliate = await User.findById(req.user._id);
     if (!affiliate) return res.status(404).json({ message: "User not found." });
 
-    if (!affiliate.affiliateCode) {
-      const prefix = affiliate.name.replace(/[^a-z0-9]/gi, "").slice(0, 5).toUpperCase() || "AGENT";
-      let code;
-      do {
-        code = `${prefix}${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
-      } while (await User.exists({ affiliateCode: code }));
-
-      affiliate.affiliateCode = code;
-      affiliate.walletBalance = affiliate.walletBalance || 0;
-      affiliate.totalEarned = affiliate.totalEarned || 0;
-      await affiliate.save();
+    if (affiliate.role === "super_admin") return res.status(403).json({ message: "Super Admin accounts cannot apply as partners." });
+    if (isActivePartner(affiliate)) {
+      return res.status(200).json({ agent: { affiliateCode: affiliate.affiliateCode, partnerStatus: "active" } });
+    }
+    if (["rejected", "suspended"].includes(getPartnerStatus(affiliate))) {
+      return res.status(409).json({ message: "Contact a Super Admin to continue your partner application.", partnerStatus: affiliate.partnerStatus });
     }
 
-    return res.status(200).json({ agent: { affiliateCode: affiliate.affiliateCode } });
+    affiliate.partnerStatus = "pending_approval";
+    affiliate.partnerAppliedAt = affiliate.partnerAppliedAt || new Date();
+    await affiliate.save();
+    return res.status(202).json({
+      message: "Your partner application is awaiting Super Admin approval.",
+      agent: { affiliateCode: "", partnerStatus: "pending_approval" }
+    });
   } catch (err) {
     if (err.code === 11000) {
       return res.status(409).json({ message: "Could not reserve an agent referral code. Please try again." });
@@ -37,25 +39,22 @@ const activateAgentMode = async (req, res) => {
 
 const trackAffiliateClick = async (req, res) => {
   try {
-    const affiliateCode = String(req.body?.affiliateCode || req.query?.affiliateCode || "").trim();
+    const affiliateCode = String(req.body?.affiliateCode || req.query?.affiliateCode || "").trim().toUpperCase();
 
     if (!affiliateCode) {
       return res.status(400).json({ message: "Affiliate code is required" });
     }
 
-    const affiliate = await User.findOne({ affiliateCode }).lean();
+    const affiliate = await User.findOne({ affiliateCode, isActive: { $ne: false } }).lean();
 
-    if (!affiliate) {
+    if (!affiliate || !isActivePartner(affiliate)) {
       return res.status(404).json({ message: "Affiliate not found" });
     }
 
     const click = await AffiliateClick.create({
       affiliateCode,
       affiliate: affiliate._id,
-      source: "partner-link",
-      referrer: req.headers?.referer || "",
-      userAgent: req.headers?.["user-agent"] || "",
-      ipAddress: req.headers?.["x-forwarded-for"] || req.socket?.remoteAddress || ""
+      source: String(req.body?.source || "partner-link").trim().slice(0, 80) || "partner-link",
     });
 
     res.status(201).json({
@@ -80,7 +79,7 @@ const getAffiliateDashboard = async (req, res) => {
 
     const affiliate = await User.findById(req.user._id).lean();
 
-    if (!affiliate || !affiliate.affiliateCode) {
+    if (!affiliate || !isActivePartner(affiliate)) {
       return res.status(403).json({ message: "Access denied" });
     }
 
@@ -93,12 +92,22 @@ const getAffiliateDashboard = async (req, res) => {
       .lean();
 
     const referredBusinesses = await Business.find({ referredBy: affiliate.affiliateCode })
-      .populate("owner", "name email")
       .lean();
 
-    const businessConversionMap = new Map(
-      conversions.map((item) => [item.business?.toString(), item])
-    );
+    const businessConversionMap = new Map();
+    conversions.forEach((item) => {
+      const businessId = item.business?.toString();
+      if (!businessId) return;
+      const summary = businessConversionMap.get(businessId) || {
+        commissionEarned: 0,
+        paymentCount: 0,
+        transactionDate: item.transactionDate
+      };
+      summary.commissionEarned += Number(item.commissionEarned || 0);
+      summary.paymentCount += 1;
+      if (new Date(item.transactionDate) > new Date(summary.transactionDate)) summary.transactionDate = item.transactionDate;
+      businessConversionMap.set(businessId, summary);
+    });
 
     const referralDetails = referredBusinesses.map((business) => {
       const payout = businessConversionMap.get(business._id?.toString());
@@ -117,8 +126,6 @@ const getAffiliateDashboard = async (req, res) => {
       return {
         businessId: business._id?.toString() || "",
         businessName: business.name || "Unknown Business",
-        ownerName: business.owner?.name || "Unknown Owner",
-        ownerEmail: business.owner?.email || "",
         industry: business.industryType || "N/A",
         plan,
         subscriptionStatus: status,
@@ -126,6 +133,7 @@ const getAffiliateDashboard = async (req, res) => {
         referredAt,
         converted: Boolean(payout),
         commissionEarned: Number(payout?.commissionEarned || 0),
+        qualifyingPaymentCount: Number(payout?.paymentCount || 0),
         transactionDate: payout?.transactionDate
           ? new Date(payout.transactionDate).toLocaleDateString("en-NG", {
               day: "2-digit",
@@ -136,7 +144,7 @@ const getAffiliateDashboard = async (req, res) => {
       };
     });
 
-    const totalConversions = conversions.length;
+    const totalConversions = businessConversionMap.size;
     const totalReferrals = referredBusinesses.length;
     const totalLifetimeEarnings = conversions.reduce(
       (sum, item) => sum + Number(item.commissionEarned || 0),
@@ -146,6 +154,7 @@ const getAffiliateDashboard = async (req, res) => {
     const [totalClicks, recentClicks] = await Promise.all([
       AffiliateClick.countDocuments({ affiliateCode: affiliate.affiliateCode }),
       AffiliateClick.find({ affiliateCode: affiliate.affiliateCode })
+        .select("source clickedAt")
         .sort({ clickedAt: -1 })
         .limit(10)
         .lean()
@@ -155,6 +164,8 @@ const getAffiliateDashboard = async (req, res) => {
     const walletBalance = Number(affiliate.walletBalance || 0);
 
     const formattedConversions = conversions.map((item) => ({
+      paymentId: item._id?.toString?.() || "",
+      businessId: item.business?.toString?.() || "",
       businessName: item.businessName || "Unknown Business",
       industry: item.industry || "N/A",
       joinedAt: item.transactionDate
@@ -167,7 +178,8 @@ const getAffiliateDashboard = async (req, res) => {
       status: item.status === "credited" ? "Paid" : "Pending",
       commission: Number(item.commissionEarned || 0),
       amountPaid: Number(item.amountPaid || 0),
-      rateApplied: Number(item.rateApplied || 0)
+      rateApplied: Number(item.rateApplied || 0),
+      paymentReference: item.paymentReference || ""
     }));
 
     const payoutRequests = await PayoutRequest.find({ partnerId: req.user._id })
@@ -178,27 +190,30 @@ const getAffiliateDashboard = async (req, res) => {
       .sort({ date: -1 })
       .lean();
 
-    const [pendingPayouts, approvedWithdrawals, settings] = await Promise.all([
+    const [pendingPayouts, paidWithdrawals, settings] = await Promise.all([
       PayoutRequest.aggregate([
-        { $match: { partnerId: req.user._id, status: "pending" } },
+        { $match: { partnerId: req.user._id, status: { $in: ["pending", "processing", "approved"] } } },
         { $group: { _id: null, amount: { $sum: "$amountRequested" } } }
       ]),
       WithdrawalHistory.aggregate([
-        { $match: { partnerId: req.user._id, status: "Approved" } },
+        { $match: { partnerId: req.user._id, status: "Paid", transferReference: { $exists: true, $nin: ["", null] } } },
         { $group: { _id: null, amount: { $sum: "$amount" } } }
       ]),
       SystemSettings.findOne().lean()
     ]);
 
     const totalEarned = Number(affiliate.totalEarned || 0);
-    const availableBalance = Number(affiliate.walletBalance || 0);
     const pendingAmount = Number(pendingPayouts[0]?.amount || 0);
-    const paidAmount = Number(approvedWithdrawals[0]?.amount || 0);
+    const reservedAmount = Math.max(Number(affiliate.reservedPayoutBalance || 0), pendingAmount);
+    const availableBalance = Math.max(0, Number(affiliate.walletBalance || 0) - reservedAmount);
+    const paidAmount = Number(paidWithdrawals[0]?.amount || 0);
 
     res.json({
       affiliate: {
         affiliateCode: affiliate.affiliateCode,
+        partnerStatus: getPartnerStatus(affiliate),
         walletBalance,
+        reservedPayoutBalance: reservedAmount,
         totalEarned,
         earned: totalEarned,
         available: availableBalance,
@@ -235,7 +250,7 @@ const getAffiliateProfile = async (req, res) => {
       return res.status(404).json({ message: "User not found" });
     }
 
-    if (!affiliate.affiliateCode) {
+    if (!isActivePartner(affiliate)) {
       return res.status(403).json({ message: "Access denied" });
     }
 
@@ -268,8 +283,8 @@ const updateAffiliateProfile = async (req, res) => {
       return res.status(401).json({ message: "Unauthorized" });
     }
 
-    const currentAffiliate = await User.findById(req.user._id).select("affiliateCode");
-    if (!currentAffiliate?.affiliateCode) {
+    const currentAffiliate = await User.findById(req.user._id).select("affiliateCode partnerStatus");
+    if (!isActivePartner(currentAffiliate)) {
       return res.status(403).json({ message: "Agent mode is not active for this account." });
     }
 

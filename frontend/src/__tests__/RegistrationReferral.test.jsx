@@ -92,7 +92,7 @@ describe("workspace registration referral code", () => {
     );
 
     await waitFor(() => expect(screen.getByPlaceholderText("Enter an agent code if you have one").value).toBe("HASHAGENT"));
-    expect(mockTrackAffiliateClick).toHaveBeenCalledWith("HASHAGENT");
+    expect(mockTrackAffiliateClick).toHaveBeenCalledWith("HASHAGENT", "partner-link");
   });
 
   it("submits the entered referral code with the workspace registration payload", async () => {

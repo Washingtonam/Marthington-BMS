@@ -378,9 +378,97 @@ const userSchema = new mongoose.Schema(
       type: String
     },
 
+    partnerStatus: {
+      type: String,
+      enum: ["invited", "pending_approval", "active", "rejected", "suspended"],
+      default: undefined
+    },
+
+    partnerAppliedAt: {
+      type: Date,
+      default: null
+    },
+
+    partnerApprovedAt: {
+      type: Date,
+      default: null
+    },
+
+    partnerApprovedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      default: null
+    },
+    partnerReactivatedAt: {
+      type: Date,
+      default: null
+    },
+    partnerReactivatedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      default: null
+    },
+    partnerRejectedAt: {
+      type: Date,
+      default: null
+    },
+    partnerRejectedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      default: null
+    },
+    partnerSuspendedAt: {
+      type: Date,
+      default: null
+    },
+    partnerSuspendedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      default: null
+    },
+
+    partnerStatusNote: {
+      type: String,
+      default: "",
+      maxlength: 1000
+    },
+    partnerStatusHistory: [{
+      status: {
+        type: String,
+        enum: ["invited", "pending_approval", "active", "rejected", "suspended"],
+        required: true
+      },
+      action: {
+        type: String,
+        enum: ["approve", "reject", "suspend", "reactivate"],
+        required: true
+      },
+      actor: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: "User",
+        required: true
+      },
+      reason: {
+        type: String,
+        default: "",
+        maxlength: 1000
+      },
+      changedAt: {
+        type: Date,
+        required: true,
+        default: Date.now
+      }
+    }],
+
     walletBalance: {
       type: Number,
       default: 0
+    },
+
+    reservedPayoutBalance: {
+      type: Number,
+      default: 0,
+      min: 0
     },
 
     totalEarned: {

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { FiCamera, FiMonitor, FiPause, FiPlay, FiSquare, FiUpload, FiX } from "react-icons/fi";
+import { FiCamera, FiDownload, FiMonitor, FiPause, FiPlay, FiSquare, FiUpload, FiX } from "react-icons/fi";
 import { uploadWebinarVideo } from "../api/webinars.js";
 
 const MODEL_URL = "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/1/selfie_segmenter.tflite";
@@ -11,6 +11,24 @@ const MIME_TYPES = [
   "video/mp4;codecs=avc1.42E01E,mp4a.40.2",
   "video/mp4",
 ];
+
+const getRecordedVideoExtension = (type) => type?.toLowerCase().includes("mp4") ? "mp4" : "webm";
+
+export const downloadRecordedVideo = (blob, timestamp = new Date()) => {
+  const objectUrl = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  const filenameTimestamp = timestamp.toISOString().replace(/[:.]/g, "-");
+  link.href = objectUrl;
+  link.download = `webinar-recording-${filenameTimestamp}.${getRecordedVideoExtension(blob.type)}`;
+  link.style.display = "none";
+  document.body.appendChild(link);
+  try {
+    link.click();
+  } finally {
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+  }
+};
 
 const MIN_PIP_WIDTH = 0.16;
 const MAX_PIP_WIDTH = 0.45;
@@ -628,13 +646,14 @@ export default function WebinarStudio({ onClose, onVideoReady }) {
     setError("");
     setUploadProgress(0);
     const type = recordedBlob.type || "video/webm";
-    const extension = type.toLowerCase().includes("mp4") ? "mp4" : "webm";
+    const extension = getRecordedVideoExtension(type);
     const file = new File([recordedBlob], `webinar-recording-${Date.now()}.${extension}`, { type });
     try {
       const uploaded = await uploadWebinarVideo(file, setUploadProgress);
       onVideoReady(uploaded);
     } catch (uploadError) {
-      setError(uploadError.message || "Could not upload this recording.");
+      const message = uploadError.message || "Could not upload this recording.";
+      setError(`${message} Your recording remains available here; download a local copy before closing or retry the upload.`);
     } finally {
       setUploading(false);
     }
@@ -764,10 +783,11 @@ export default function WebinarStudio({ onClose, onVideoReady }) {
               {(isRecording || isPaused) && <button type="button" onClick={toggleRecording} className="inline-flex items-center gap-2 rounded-xl bg-amber-500 px-4 py-2.5 text-sm font-bold text-slate-950">{isRecording ? <><FiPause />Pause</> : <><FiPlay />Resume</>}</button>}
               {(capturing || isRecording || isPaused) && <button type="button" onClick={stopRecording} className="inline-flex items-center gap-2 rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-bold text-slate-700"><FiSquare />Stop</button>}
               {recordedBlob && <button type="button" disabled={uploading} onClick={uploadRecording} className="inline-flex items-center gap-2 rounded-xl bg-emerald-700 px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50"><FiUpload />{uploading ? `Uploading ${uploadProgress}%` : "Save & upload to webinar"}</button>}
+              {recordedBlob && <button type="button" onClick={() => downloadRecordedVideo(recordedBlob)} className="inline-flex items-center gap-2 rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-bold text-slate-700 hover:bg-slate-50"><FiDownload />Download recording</button>}
               {recordedBlob && <button type="button" onClick={() => { setRecordedBlob(null); setRecordingState("idle"); setError(""); }} className="rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-semibold text-slate-700">Discard and record again</button>}
             </div>
             {uploading && <progress className="h-2 w-full" value={uploadProgress} max="100" />}
-            {recordedBlob && <p className="text-xs text-slate-500">Preview ready · {(recordedBlob.size / (1024 * 1024)).toFixed(1)} MB · {mimeType || recordedBlob.type || "browser format"}</p>}
+            {recordedBlob && <p className="text-xs text-slate-500">Preview ready · {(recordedBlob.size / (1024 * 1024)).toFixed(1)} MB · {mimeType || recordedBlob.type || "browser format"}. Download a copy to edit offline; upload the finished MP4 or WebM from the webinar video picker.</p>}
           </div>
 
           <aside className="space-y-4">

@@ -59,11 +59,20 @@ const AdminAffiliateNetwork = () => {
   };
 
   const settle = async (affiliate) => {
-    if (!window.confirm(`Are you sure you want to settle ${affiliate.name}'s balance?`)) return;
+    if (!window.confirm(`Have you completed the manual bank transfer for ${affiliate.name}?`)) return;
+    const transferReference = window.prompt("Enter the bank transfer reference to record this payout:");
+    if (transferReference === null) return;
+    if (transferReference.trim().length < 3) {
+      alert("A valid transfer reference is required.");
+      return;
+    }
 
     try {
       setActionLoading(affiliate._id);
-      await request(`/admin/affiliates/${affiliate._id}/payout`, { method: "POST" });
+      await request(`/admin/affiliates/${affiliate._id}/payout`, {
+        method: "POST",
+        body: JSON.stringify({ transferReference: transferReference.trim() })
+      });
       await load();
     } catch (err) {
       alert(err.message || "Failed to settle balance");
@@ -210,7 +219,7 @@ const AdminAffiliateNetwork = () => {
               <th className="px-5 py-4">Clicks</th>
               <th className="px-5 py-4">Conversions</th>
               <th className="px-5 py-4">Rate</th>
-              <th className="px-5 py-4">Balance</th>
+              <th className="px-5 py-4">Available</th>
               <th className="px-5 py-4">Lifetime</th>
               <th className="px-5 py-4 text-right">Action</th>
             </tr>
@@ -233,7 +242,7 @@ const AdminAffiliateNetwork = () => {
                   <td className="px-5 py-4 font-semibold text-violet-700">{Number(affiliate.clicks || 0)}</td>
                   <td className="px-5 py-4 font-semibold text-emerald-700">{Number(affiliate.conversions || 0)}</td>
                   <td className="px-5 py-4 font-semibold text-sky-700">{Number(affiliate.conversionRate || 0)}%</td>
-                  <td className="px-5 py-4 font-semibold text-emerald-700">{currency(affiliate.walletBalance || 0)}</td>
+                  <td className="px-5 py-4 font-semibold text-emerald-700">{currency(affiliate.availableBalance ?? affiliate.walletBalance ?? 0)}{Number(affiliate.reservedPayoutBalance || 0) > 0 && <p className="mt-1 text-[10px] font-normal text-amber-700">{currency(affiliate.reservedPayoutBalance)} reserved</p>}</td>
                   <td className="px-5 py-4 font-semibold text-slate-900">{currency(affiliate.totalEarned || 0)}</td>
                   <td className="px-5 py-4 text-right">
                     <button
@@ -242,7 +251,7 @@ const AdminAffiliateNetwork = () => {
                       onClick={() => settle(affiliate)}
                       className="rounded-xl bg-slate-900 px-3 py-2 text-[11px] font-bold uppercase tracking-wide text-white disabled:opacity-50"
                     >
-                      {actionLoading === affiliate._id ? "Settling..." : "Settle"}
+                      {actionLoading === affiliate._id ? "Recording..." : "Record manual payout"}
                     </button>
                   </td>
                 </tr>

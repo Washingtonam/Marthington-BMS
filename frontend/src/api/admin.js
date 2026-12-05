@@ -71,7 +71,7 @@ export const getOperationLog = async (id) => {
   return request(`/admin/operation-logs/${id}`);
 };
 
-export const getPendingPayoutRequests = async () => request(`/admin/payout-requests?status=pending`);
+export const getPendingPayoutRequests = async () => request(`/admin/payout-requests?status=pending,processing,approved`);
 
 export const settlePayoutRequest = async (id, payload = {}) => request(`/admin/payouts/${id}/settle`, {
   method: "POST",

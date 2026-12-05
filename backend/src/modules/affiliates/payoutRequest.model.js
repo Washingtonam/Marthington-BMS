@@ -27,6 +27,12 @@ const payoutRequestSchema = new mongoose.Schema(
       required: true,
       default: 0
     },
+    requestKey: {
+      type: String,
+      default: undefined,
+      trim: true,
+      maxlength: 120
+    },
 
     bankSnapshot: {
       bankName: { type: String, default: "" },
@@ -42,7 +48,7 @@ const payoutRequestSchema = new mongoose.Schema(
 
     status: {
       type: String,
-      enum: ["pending", "approved", "paid", "rejected"],
+      enum: ["pending", "processing", "approved", "paid", "rejected"],
       default: "pending"
     },
 
@@ -54,10 +60,40 @@ const payoutRequestSchema = new mongoose.Schema(
     processedAt: {
       type: Date,
       default: null
+    },
+    paidAt: {
+      type: Date,
+      default: null
+    },
+    processedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      default: null
+    },
+    transferReference: {
+      type: String,
+      default: "",
+      trim: true,
+      maxlength: 120
+    },
+    rejectionNote: {
+      type: String,
+      default: "",
+      maxlength: 1000
+    },
+    reservationRecorded: {
+      type: Boolean,
+      default: false
+    },
+    reservedAt: {
+      type: Date,
+      default: null
     }
   },
   { timestamps: true }
 );
+
+payoutRequestSchema.index({ requestKey: 1 }, { unique: true, sparse: true });
 
 const PayoutRequest = mongoose.model("PayoutRequest", payoutRequestSchema);
 

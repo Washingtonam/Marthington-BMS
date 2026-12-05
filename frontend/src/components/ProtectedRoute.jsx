@@ -20,7 +20,10 @@ const ProtectedRoute = ({ children, requiredRole, requiredIndustry, requiredPerm
   }
 
   const hasRequiredRole = requiredRole === "affiliate"
-    ? Boolean(user?.affiliateCode)
+    ? Boolean(
+      user?.affiliateCode
+      || ["pending_approval", "active", "rejected", "suspended"].includes(user?.partnerStatus)
+    )
     : user?.role === requiredRole;
   if (requiredRole && !hasRequiredRole) {
     return <Navigate to="/app" replace />;

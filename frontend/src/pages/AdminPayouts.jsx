@@ -1,26 +1,24 @@
+import React from "react";
 import { useEffect, useState } from "react";
-import { getPayoutRequests, approvePayout, rejectPayout, getPartnersLedger } from "../api/admin.js";
-import SettlePayoutModal from "../components/SettlePayoutModal.jsx";
+import { getPayoutRequests, approvePayout, rejectPayout, settlePayoutRequest } from "../api/admin.js";
 
 const AdminPayouts = () => {
   const [requests, setRequests] = useState([]);
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState(null);
-  const [selectedStatus, setSelectedStatus] = useState("pending");
+  const [selectedStatus, setSelectedStatus] = useState("open");
   const [expandedId, setExpandedId] = useState(null);
-  
-  // Settlement modal states
-  const [settleModalOpen, setSettleModalOpen] = useState(false);
-  const [selectedAffiliate, setSelectedAffiliate] = useState(null);
+  const [error, setError] = useState("");
 
   const load = async () => {
     setLoading(true);
+    setError("");
     try {
-      const data = await getPayoutRequests(`status=${selectedStatus}&limit=100`);
+      const statusQuery = selectedStatus === "open" ? "pending,processing,approved" : selectedStatus;
+      const data = await getPayoutRequests(`status=${statusQuery}&limit=100`);
       setRequests(data.requests || []);
     } catch (err) {
-      console.error(err);
-      alert("Failed to load payout requests");
+      setError(err.message || "Failed to load payout requests.");
     } finally {
       setLoading(false);
     }
@@ -31,55 +29,65 @@ const AdminPayouts = () => {
   }, [selectedStatus]);
 
   const handleApprove = async (id) => {
-    if (!window.confirm("Approve this payout request?")) return;
+    if (!window.confirm("Mark this request as processing? This does not confirm that a bank transfer has occurred.")) return;
     try {
       setActionLoading(id);
-      await approvePayout(id, { note: "Approved by admin" });
-      alert("Payout approved successfully");
+      await approvePayout(id, { note: "Marked as processing by administrator." });
       load();
     } catch (err) {
-      alert(err.message || "Failed to approve payout");
+      setError(err.message || "Failed to update payout request.");
     } finally {
       setActionLoading(null);
     }
   };
 
   const handleReject = async (id) => {
-    const reason = window.prompt("Reject reason (optional):");
-    if (reason === null) return; // User cancelled
+    const reason = window.prompt("Reason for rejecting this payout request:");
+    if (reason === null) return;
+    if (!reason.trim()) {
+      setError("Enter a rejection reason.");
+      return;
+    }
     try {
       setActionLoading(id);
-      await rejectPayout(id, { note: reason || "Rejected by admin" });
-      alert("Payout rejected successfully");
+      await rejectPayout(id, { note: reason.trim() });
       load();
     } catch (err) {
-      alert(err.message || "Failed to reject payout");
+      setError(err.message || "Failed to reject payout.");
     } finally {
       setActionLoading(null);
     }
   };
 
-  const handleSettleBalance = (affiliate) => {
-    setSelectedAffiliate(affiliate);
-    setSettleModalOpen(true);
-  };
-
-  const handleSettleSuccess = () => {
-    load();
-    alert("Balance settled successfully");
+  const handleConfirmTransfer = async (request) => {
+    const transferReference = window.prompt("Enter the bank transfer reference after you have completed the manual transfer:");
+    if (transferReference === null) return;
+    if (transferReference.trim().length < 3) {
+      setError("A valid transfer reference is required to mark a payout as paid.");
+      return;
+    }
+    try {
+      setActionLoading(request._id);
+      await settlePayoutRequest(request._id, { transferReference: transferReference.trim() });
+      await load();
+    } catch (err) {
+      setError(err.message || "Failed to record the manual transfer.");
+    } finally {
+      setActionLoading(null);
+    }
   };
 
   return (
     <div className="min-h-screen bg-slate-50 p-8">
       <div className="max-w-7xl mx-auto">
         <div className="mb-8">
-          <h1 className="text-3xl font-bold text-slate-900">Affiliate Payout Requests</h1>
-          <p className="text-slate-600 mt-2">Manage and process partner withdrawal requests</p>
+          <h1 className="text-3xl font-bold text-slate-900">Partner Payout Requests</h1>
+          <p className="text-slate-600 mt-2">Processing a request does not mark it paid. Record payment only after completing a manual bank transfer.</p>
         </div>
 
         {/* Status Filter */}
         <div className="mb-6 flex gap-3 flex-wrap">
-          {["pending", "processing", "paid", "rejected"].map((status) => (
+          {["open", "pending", "processing", "paid", "rejected"].map((status) => (
             <button
               key={status}
               onClick={() => setSelectedStatus(status)}
@@ -89,10 +97,12 @@ const AdminPayouts = () => {
                   : "bg-white text-slate-700 border border-slate-200 hover:bg-slate-50"
               }`}
             >
-              {status.charAt(0).toUpperCase() + status.slice(1)}
+              {status === "open" ? "Open requests" : status.charAt(0).toUpperCase() + status.slice(1)}
             </button>
           ))}
         </div>
+
+        {error && <p role="alert" className="mb-5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{error}</p>}
 
         {/* Loading State */}
         {loading && (
@@ -134,13 +144,13 @@ const AdminPayouts = () => {
                           <span className={`inline-flex items-center px-2 py-1 rounded text-xs font-medium ${
                             r.status === "pending"
                               ? "bg-amber-100 text-amber-800"
-                              : r.status === "paid"
+                              : r.status === "paid" && r.transferReference
                               ? "bg-emerald-100 text-emerald-800"
                               : r.status === "rejected"
                               ? "bg-rose-100 text-rose-800"
                               : "bg-blue-100 text-blue-800"
                           }`}>
-                            {r.status.charAt(0).toUpperCase() + r.status.slice(1)}
+                            {r.status === "paid" && !r.transferReference ? "Unverified legacy record" : r.status.charAt(0).toUpperCase() + r.status.slice(1)}
                           </span>
                         </div>
                         <div>
@@ -159,15 +169,17 @@ const AdminPayouts = () => {
                     </div>
 
                     {/* Action Buttons */}
-                    {r.status === "pending" && (
+                    {(r.status === "pending" || r.status === "processing" || r.status === "approved") && (
                       <div className="flex gap-2">
-                        <button
+                        {r.status === "pending" ? <button
                           disabled={actionLoading === r._id}
                           onClick={() => handleApprove(r._id)}
+                          className="rounded px-4 py-2 bg-sky-600 text-white text-sm font-medium hover:bg-sky-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                        >{actionLoading === r._id ? "..." : "Mark processing"}</button> : <button
+                          disabled={actionLoading === r._id}
+                          onClick={() => handleConfirmTransfer(r)}
                           className="rounded px-4 py-2 bg-emerald-600 text-white text-sm font-medium hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-                        >
-                          {actionLoading === r._id ? "..." : "Approve"}
-                        </button>
+                        >{actionLoading === r._id ? "..." : "Record manual transfer"}</button>}
                         <button
                           disabled={actionLoading === r._id}
                           onClick={() => handleReject(r._id)}
@@ -178,14 +190,6 @@ const AdminPayouts = () => {
                       </div>
                     )}
 
-                    {r.status === "paid" && (
-                      <button
-                        onClick={() => handleSettleBalance(r.affiliate)}
-                        className="rounded px-4 py-2 bg-blue-600 text-white text-sm font-medium hover:bg-blue-700 transition-colors"
-                      >
-                        Settle Balance
-                      </button>
-                    )}
                   </div>
                 </div>
 
@@ -209,6 +213,11 @@ const AdminPayouts = () => {
                             <p className="text-slate-500">Address</p>
                             <p className="text-slate-900">{r.affiliate?.address || "—"}</p>
                           </div>
+                          {(r.adminNote || r.rejectionNote || r.transferReference) && <div className="md:col-span-2 rounded-xl border border-slate-200 bg-white p-4 text-sm">
+                            {r.adminNote && <p><span className="font-semibold text-slate-700">Admin note:</span> {r.adminNote}</p>}
+                            {r.rejectionNote && <p className="mt-2"><span className="font-semibold text-slate-700">Rejection reason:</span> {r.rejectionNote}</p>}
+                            {r.transferReference && <p className="mt-2"><span className="font-semibold text-slate-700">Transfer reference:</span> {r.transferReference}</p>}
+                          </div>}
                         </div>
                       </div>
 
@@ -239,15 +248,6 @@ const AdminPayouts = () => {
         )}
       </div>
 
-      {/* Settle Balance Modal */}
-      {selectedAffiliate && (
-        <SettlePayoutModal
-          isOpen={settleModalOpen}
-          onClose={() => setSettleModalOpen(false)}
-          affiliate={selectedAffiliate}
-          onSuccess={handleSettleSuccess}
-        />
-      )}
     </div>
   );
 };

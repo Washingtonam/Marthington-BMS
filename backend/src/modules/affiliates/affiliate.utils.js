@@ -7,6 +7,7 @@ import {
   getCommissionScheduleItemKey,
   getEligibleCommissionMilestones
 } from "./commissionSchedule.js";
+import { isActivePartner } from "../partners/partner.utils.js";
 
 export const calculateAffiliateCommission = (paymentAmount, affiliateRate) =>
   Number((Number(paymentAmount) * Number(affiliateRate)) / 100);
@@ -73,7 +74,7 @@ export const creditAffiliate = async (businessId, paymentAmount, session = null,
     affiliateCode: business.referredBy
   }).session(session).lean();
 
-  if (!affiliate) {
+  if (!affiliate || !isActivePartner(affiliate)) {
     console.warn("[creditAffiliate] ⚠️  Affiliate user not found with code", {
       businessId,
       affiliateCode: business.referredBy

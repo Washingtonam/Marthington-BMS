@@ -284,7 +284,12 @@ const register = async (req, res) => {
     if (normalizedReferralCode) {
       const affiliate = await User.findOne({
         affiliateCode: normalizedReferralCode,
-        isActive: true
+        isActive: true,
+        $or: [
+          { partnerStatus: "active" },
+          { partnerStatus: { $exists: false } },
+          { partnerStatus: null }
+        ]
       }).select("_id");
       if (!affiliate) {
         return res.status(400).json({ message: "Agent / referral code is invalid or inactive." });

@@ -1,3 +1,4 @@
+import React from "react";
 import { useMemo, useState } from "react";
 import { settleBalance } from "../api/admin.js";
 
@@ -5,10 +6,14 @@ const SettlePayoutModal = ({ isOpen, onClose, affiliate, onSuccess }) => {
   const [mode, setMode] = useState("full");
   const [customAmount, setCustomAmount] = useState("");
   const [note, setNote] = useState("");
+  const [transferReference, setTransferReference] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
-  const walletBalance = Number(affiliate?.walletBalance || 0);
+  const walletBalance = Math.max(
+    0,
+    Number(affiliate?.walletBalance || 0) - Number(affiliate?.reservedPayoutBalance || 0)
+  );
   const settlementAmount = useMemo(() => {
     if (mode === "full") return walletBalance;
     const value = Number(customAmount);
@@ -29,17 +34,23 @@ const SettlePayoutModal = ({ isOpen, onClose, affiliate, onSuccess }) => {
         return;
       }
     }
+    if (transferReference.trim().length < 3) {
+      setError("Enter the bank transfer reference after completing the manual transfer.");
+      return;
+    }
 
     try {
       setLoading(true);
       await settleBalance({
         affiliateId: affiliate?.affiliate || affiliate?._id || affiliate?.partnerId,
         amount: settlementAmount,
-        note
+        note,
+        transferReference: transferReference.trim()
       });
 
       setCustomAmount("");
       setNote("");
+      setTransferReference("");
       setMode("full");
       onSuccess?.();
       onClose();
@@ -76,8 +87,9 @@ const SettlePayoutModal = ({ isOpen, onClose, affiliate, onSuccess }) => {
           <div className="rounded-2xl border border-emerald-100 bg-emerald-50/70 p-4">
             <div className="flex items-center justify-between">
               <div>
-                <p className="text-sm font-semibold text-slate-700">Current wallet balance</p>
+                <p className="text-sm font-semibold text-slate-700">Available balance</p>
                 <p className="mt-1 text-2xl font-semibold text-emerald-700">₦{walletBalance.toLocaleString()}</p>
+                {Number(affiliate?.reservedPayoutBalance || 0) > 0 && <p className="mt-1 text-xs text-amber-700">Reserved: ₦{Number(affiliate.reservedPayoutBalance).toLocaleString()}</p>}
               </div>
               <div className="rounded-full bg-white px-3 py-1 text-sm font-medium text-slate-600 shadow-sm">{affiliate?.affiliateCode || "—"}</div>
             </div>
@@ -124,6 +136,12 @@ const SettlePayoutModal = ({ isOpen, onClose, affiliate, onSuccess }) => {
             <textarea value={note} onChange={(e) => setNote(e.target.value)} rows="3" className="w-full resize-none rounded-xl border border-slate-300 bg-white px-4 py-3 text-slate-900 outline-none focus:border-emerald-500" placeholder="Optional memo for the ledger entry" />
           </div>
 
+          <div>
+            <label htmlFor="transfer-reference" className="mb-2 block text-sm font-semibold text-slate-700">Manual bank transfer reference</label>
+            <input id="transfer-reference" required minLength={3} maxLength={120} value={transferReference} onChange={(e) => setTransferReference(e.target.value)} className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-slate-900 outline-none focus:border-emerald-500" placeholder="Enter the transfer reference after sending funds" />
+            <p className="mt-1 text-xs text-slate-500">Only confirm after the bank transfer is completed. This records the transfer; it does not initiate one.</p>
+          </div>
+
           {error && <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
 
           <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
@@ -134,7 +152,7 @@ const SettlePayoutModal = ({ isOpen, onClose, affiliate, onSuccess }) => {
 
           <div className="flex flex-wrap justify-end gap-3 pt-2">
             <button type="button" onClick={onClose} className="rounded-xl border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-100">Cancel</button>
-            <button type="submit" disabled={loading || (mode === "custom" && (!customAmount || Number(customAmount) <= 0))} className="rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60">
+            <button type="submit" disabled={loading || settlementAmount <= 0 || transferReference.trim().length < 3 || (mode === "custom" && (!customAmount || Number(customAmount) <= 0))} className="rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60">
               {loading ? "Processing..." : "Confirm settlement"}
             </button>
           </div>

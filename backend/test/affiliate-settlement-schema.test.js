@@ -7,9 +7,15 @@ import AffiliatePayout from "../src/modules/affiliates/affiliatePayout.model.js"
 test("affiliate settlement records use the canonical withdrawal history contract", () => {
   assert.deepEqual(
     PayoutRequest.schema.path("status").enumValues,
-    ["pending", "approved", "paid", "rejected"]
+    ["pending", "processing", "approved", "paid", "rejected"]
   );
+  assert.ok(PayoutRequest.schema.path("reservationRecorded"));
+  assert.ok(PayoutRequest.schema.path("transferReference"));
+  assert.ok(PayoutRequest.schema.path("processedBy"));
+  assert.ok(PayoutRequest.schema.indexes().some(([fields, options]) => fields.requestKey === 1 && options.unique && options.sparse));
   assert.ok(WithdrawalHistory.schema.path("payoutRequestId"));
+  assert.ok(WithdrawalHistory.schema.path("transferReference"));
+  assert.ok(WithdrawalHistory.schema.path("processedBy"));
   assert.ok(
     WithdrawalHistory.schema.indexes().some(
       ([fields, options]) => fields.payoutRequestId === 1 && options.unique && options.sparse

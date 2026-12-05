@@ -60,7 +60,12 @@ const Register = () => {
     if (referral) {
       localStorage.setItem("bms_referral", referral);
       setRefCode(referral);
-      trackAffiliateClick(referral).catch(() => undefined);
+      const source = ["utm_source", "utm_medium", "utm_campaign"]
+        .map((key) => new URLSearchParams(location.search).get(key))
+        .filter(Boolean)
+        .join("/")
+        .slice(0, 80) || "partner-link";
+      trackAffiliateClick(referral, source).catch(() => undefined);
     } else {
       const savedReferral = localStorage.getItem("bms_referral") || "";
       setRefCode(savedReferral);

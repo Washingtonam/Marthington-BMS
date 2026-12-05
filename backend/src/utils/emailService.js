@@ -52,6 +52,54 @@ export const sendPasswordResetEmail = async ({ email, resetUrl }) => {
   });
 };
 
+export const sendAffiliateInvitationEmail = async ({ email, recipientName, inviteUrl }) => {
+  const safeName = escapeHtml(recipientName || "there");
+  const safeUrl = escapeHtml(inviteUrl);
+  const html = `
+    <div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;color:#0f172a">
+      <h1 style="color:#047857">You are invited to Marthington BMS</h1>
+      <p>Hello ${safeName},</p>
+      <p>A Super Admin has invited you to apply to the Marthington partner network.</p>
+      <p><a href="${safeUrl}" style="display:inline-block;padding:12px 20px;background:#047857;color:#fff;text-decoration:none;border-radius:8px">Accept invitation</a></p>
+      <p>This invitation expires in 7 days. Partner access and referral earnings begin only after administrator approval.</p>
+      <p style="color:#64748b">If you were not expecting this invitation, you can ignore this email.</p>
+    </div>
+  `;
+  return sendEmailMessage({
+    to: email,
+    subject: "Invitation to join the Marthington partner network",
+    html
+  });
+};
+
+export const sendPartnerStatusEmail = async ({ email, recipientName, status, note = "" }) => {
+  const safeName = escapeHtml(recipientName || "there");
+  const safeStatus = escapeHtml(status);
+  const safeNote = escapeHtml(note);
+  const frontendOrigin = String(process.env.FRONTEND_URL || process.env.PUBLIC_APP_URL || "https://bms.marthington.com.ng").replace(/\/+$/, "");
+  const portalUrl = escapeHtml(`${frontendOrigin}/partners/dashboard`);
+  const statusText = {
+    active: "Your partner application has been approved. Your referral tools and resources are now available.",
+    rejected: "Your partner application was not approved.",
+    suspended: "Your partner access has been suspended.",
+    reactivated: "Your partner access has been restored."
+  }[status] || `Your partner status is now ${safeStatus}.`;
+  const html = `
+    <div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;color:#0f172a">
+      <h1 style="color:#047857">Marthington partner status update</h1>
+      <p>Hello ${safeName},</p>
+      <p>${statusText}</p>
+      ${safeNote ? `<p>Administrator note: ${safeNote}</p>` : ""}
+      <p><a href="${portalUrl}" style="display:inline-block;padding:12px 20px;background:#047857;color:#fff;text-decoration:none;border-radius:8px">Open partner portal</a></p>
+    </div>
+  `;
+  return sendEmailMessage({
+    to: email,
+    subject: `Marthington partner status: ${status}`,
+    html
+  });
+};
+
 const formatShopEmailCurrency = (amount) => `₦${Number(amount || 0).toLocaleString("en-NG")}`;
 
 const shopOrderItemsHtml = (items) => items.map((item) => `

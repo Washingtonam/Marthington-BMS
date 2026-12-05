@@ -23,13 +23,24 @@ const withdrawalHistorySchema = new mongoose.Schema(
 
     status: {
       type: String,
-      enum: ["Approved", "Rejected"],
+      enum: ["Approved", "Paid", "Rejected"],
       default: "Approved"
     },
 
     note: {
       type: String,
       default: ""
+    },
+    transferReference: {
+      type: String,
+      default: "",
+      trim: true,
+      maxlength: 120
+    },
+    processedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      default: null
     },
 
     date: {

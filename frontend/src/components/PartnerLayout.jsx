@@ -7,13 +7,16 @@ import {
   FiDollarSign,
   FiHome,
   FiSettings,
-  FiTrendingUp
+  FiTrendingUp,
+  FiVideo,
+  FiImage
 } from "react-icons/fi";
 import { useAuth } from "../context/AuthContext.jsx";
 import AdminModeToggle from "./AdminModeToggle.jsx";
 import Sidebar from "./layout/Sidebar.jsx";
 import DemoGuideBadge from "./DemoGuideBadge.jsx";
 import { applyAccentColor, applyColorMode, defaultAccentColor, getColorMode } from "../utils/appearance.js";
+import { getPartnerApplicationStatus } from "../api/affiliates.js";
 
 const navigationGroups = [
   {
@@ -21,7 +24,7 @@ const navigationGroups = [
     items: [{ to: "/partners/dashboard", label: "Dashboard", icon: <FiHome /> }]
   },
   {
-    label: "Agent activity",
+    label: "Partner activity",
     items: [
       { to: "/partners/conversions", label: "Live Conversions", icon: <FiTrendingUp /> },
       { to: "/partners/withdrawals", label: "Withdrawals & Payouts", icon: <FiDollarSign /> },
@@ -31,6 +34,8 @@ const navigationGroups = [
   {
     label: "Resources",
     items: [
+      { to: "/partners/training", label: "Training Videos", icon: <FiVideo /> },
+      { to: "/partners/marketing", label: "Marketing Materials", icon: <FiImage /> },
       { to: "/partners/guides", label: "Guides & Tutorials", icon: <FiBookOpen /> },
       { to: "/partners/commission", label: "Commission Tiers & Structure", icon: <FiClipboard /> }
     ]
@@ -47,6 +52,15 @@ const PartnerLayout = () => {
   const [open, setOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [theme, setTheme] = useState(getColorMode);
+  const [partnerStatus, setPartnerStatus] = useState(null);
+  const [statusError, setStatusError] = useState("");
+
+  const loadPartnerStatus = () => {
+    setStatusError("");
+    getPartnerApplicationStatus()
+      .then(setPartnerStatus)
+      .catch((error) => setStatusError(error.message || "Unable to load your partner status."));
+  };
 
   useEffect(() => {
     applyColorMode(theme);
@@ -56,11 +70,30 @@ const PartnerLayout = () => {
     applyAccentColor(user?.appearance?.accentColor || defaultAccentColor);
   }, [user?.appearance?.accentColor]);
 
+  useEffect(() => {
+    loadPartnerStatus();
+  }, []);
+
+  const statusContent = {
+    pending_approval: {
+      title: "Application under review",
+      description: "A Super Admin must approve your partner application before referral links, commissions, and partner resources become available."
+    },
+    rejected: {
+      title: "Application not approved",
+      description: partnerStatus?.note || "Your application was not approved. Contact the Super Admin if you need more information."
+    },
+    suspended: {
+      title: "Partner access suspended",
+      description: partnerStatus?.note || "Your partner access is currently suspended. Contact the Super Admin for assistance."
+    }
+  }[partnerStatus?.status];
+
   return (
     <div data-partner-theme={theme} className="min-h-screen bg-slate-50/90 text-slate-900 transition-colors duration-200 dark:bg-slate-950 dark:text-slate-100">
       <Sidebar
         navigationGroups={navigationGroups}
-        brandTitle="Agent Portal"
+        brandTitle="Partner Portal"
         mobileOpen={open}
         setMobileOpen={setOpen}
         theme={theme}
@@ -78,9 +111,9 @@ const PartnerLayout = () => {
           >
             ☰
           </button>
-          <div className="hidden text-sm font-medium text-slate-500 dark:text-slate-400 lg:block">Agent operations</div>
+          <div className="hidden text-sm font-medium text-slate-500 dark:text-slate-400 lg:block">Partner operations</div>
           <div className="ml-auto flex items-center gap-3 text-xs text-slate-500 dark:text-slate-400">
-            <span className="hidden sm:inline">{user?.affiliateCode || "Agent account"}</span>
+            <span className="hidden sm:inline">{partnerStatus?.affiliateCode || "Partner account"}</span>
             <AdminModeToggle />
             <button
               type="button"
@@ -91,7 +124,26 @@ const PartnerLayout = () => {
             </button>
           </div>
         </header>
-        <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8 lg:py-8"><Outlet /></div>
+        <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+          {statusError ? (
+            <section role="alert" className="mx-auto max-w-2xl rounded-3xl border border-rose-400/20 bg-rose-500/10 p-6 text-rose-100">
+              <h1 className="text-xl font-semibold">Partner status unavailable</h1>
+              <p className="mt-2 text-sm">{statusError}</p>
+              <button type="button" onClick={loadPartnerStatus} className="mt-4 rounded-lg border border-rose-200/20 px-4 py-2 text-sm font-semibold">Try again</button>
+            </section>
+          ) : !partnerStatus ? (
+            <div role="status" className="rounded-2xl border border-white/10 bg-slate-900 p-6 text-sm text-slate-300">Loading partner access...</div>
+          ) : statusContent ? (
+            <section className="mx-auto max-w-2xl rounded-3xl border border-amber-400/20 bg-slate-900 p-8 text-center shadow-xl">
+              <p className="text-xs font-bold uppercase tracking-[0.25em] text-amber-300">{partnerStatus.status.replace("_", " ")}</p>
+              <h1 className="mt-3 text-2xl font-semibold text-white">{statusContent.title}</h1>
+              <p className="mt-3 text-sm leading-6 text-slate-300">{statusContent.description}</p>
+              {partnerStatus.appliedAt && <p className="mt-4 text-xs text-slate-500">Applied {new Date(partnerStatus.appliedAt).toLocaleDateString()}</p>}
+            </section>
+          ) : partnerStatus.status === "active" ? <Outlet /> : (
+            <div role="alert" className="rounded-2xl border border-rose-400/20 bg-rose-500/10 p-6 text-sm text-rose-100">Your partner access could not be verified. Please contact the Super Admin.</div>
+          )}
+        </div>
         <DemoGuideBadge />
       </main>
     </div>

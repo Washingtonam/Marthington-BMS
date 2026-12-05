@@ -1,3 +1,4 @@
+import React from "react";
 import { useEffect, useMemo, useState } from "react";
 import { getAffiliateDashboard, requestPayout } from "../api/affiliates.js";
 
@@ -24,6 +25,7 @@ const formatDate = (value) => {
 
 const statusStyles = {
   pending: "bg-amber-500/15 text-amber-300 border border-amber-400/20",
+  processing: "bg-sky-500/15 text-sky-300 border border-sky-400/20",
   approved: "bg-sky-500/15 text-sky-300 border border-sky-400/20",
   paid: "bg-emerald-500/15 text-emerald-300 border border-emerald-400/20",
   rejected: "bg-rose-500/15 text-rose-300 border border-rose-400/20"
@@ -34,13 +36,18 @@ const PartnerWithdrawals = () => {
   const [amount, setAmount] = useState("");
   const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [requestKey, setRequestKey] = useState(() => globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random()}`);
 
   const load = async () => {
+    setLoading(true);
+    setLoadError("");
     try {
       const result = await getAffiliateDashboard();
       setData(result);
     } catch (err) {
-      setMessage(err.message || "Unable to load payout details.");
+      setLoadError(err.message || "Unable to load payout details.");
     } finally {
       setLoading(false);
     }
@@ -55,21 +62,28 @@ const PartnerWithdrawals = () => {
   const withdrawalHistory = data?.withdrawalHistory || [];
 
   const pendingAmount = useMemo(
-    () => payoutRequests.filter((item) => item.status === "pending").reduce((sum, item) => sum + Number(item.amountRequested || 0), 0),
+    () => payoutRequests.filter((item) => ["pending", "processing", "approved"].includes(item.status)).reduce((sum, item) => sum + Number(item.amountRequested || 0), 0),
     [payoutRequests]
   );
+  const availableBalance = Number(affiliate.available ?? Math.max(0, Number(affiliate.walletBalance || 0) - Number(affiliate.reservedPayoutBalance || 0)));
 
   const submit = async () => {
     try {
+      setSubmitting(true);
+      setMessage("");
       const value = Number(amount);
       if (!value || value <= 0) throw new Error("Enter a valid payout amount.");
+      if (value > availableBalance) throw new Error("The requested amount exceeds your available balance.");
 
-      const result = await requestPayout({ amount: value });
+      const result = await requestPayout({ amount: value, requestKey });
       setMessage(result.message || "Payout requested.");
       setAmount("");
+      setRequestKey(globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random()}`);
       await load();
     } catch (err) {
       setMessage(err.message || "Unable to request payout.");
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -78,13 +92,16 @@ const PartnerWithdrawals = () => {
       <div>
         <p className="text-xs font-bold uppercase tracking-[0.3em] text-emerald-300">Withdrawals</p>
         <h1 className="mt-2 text-3xl font-semibold text-white">Withdrawal requests & payout status</h1>
-        <p className="mt-2 text-sm text-slate-400">Request a payout and follow every settlement from one page.</p>
+        <p className="mt-2 text-sm text-slate-400">Requested funds are reserved. A request is not paid until an administrator confirms a manual bank transfer and records its reference.</p>
       </div>
+
+      {loadError && <div role="alert" className="rounded-2xl border border-rose-400/20 bg-rose-500/10 p-4 text-sm text-rose-200">{loadError}<button type="button" onClick={load} className="ml-3 underline">Retry</button></div>}
 
       <div className="grid gap-4 sm:grid-cols-3">
         <div className="rounded-2xl border border-emerald-400/20 bg-emerald-500/10 p-5">
           <p className="text-sm text-emerald-100/70">Available balance</p>
-          <p className="mt-2 text-2xl font-semibold text-emerald-300">{currency(affiliate.available ?? affiliate.walletBalance)}</p>
+          <p className="mt-2 text-2xl font-semibold text-emerald-300">{currency(availableBalance)}</p>
+          <p className="mt-1 text-xs text-emerald-100/60">Wallet {currency(affiliate.walletBalance)} less reserved {currency(affiliate.reservedPayoutBalance)}</p>
         </div>
         <div className="rounded-2xl border border-amber-400/20 bg-amber-500/10 p-5">
           <p className="text-sm text-amber-100/70">Pending requests</p>
@@ -112,9 +129,10 @@ const PartnerWithdrawals = () => {
           <button
             type="button"
             onClick={submit}
+            disabled={submitting || loading || !availableBalance || Number(amount) > availableBalance}
             className="rounded-xl bg-emerald-400 px-5 py-3 text-sm font-semibold text-slate-950 transition hover:bg-emerald-300"
           >
-            Request payout
+            {submitting ? "Submitting..." : "Request payout"}
           </button>
         </div>
 
@@ -126,14 +144,14 @@ const PartnerWithdrawals = () => {
           <div className="flex items-center justify-between gap-3">
             <h2 className="text-xl font-semibold text-white">Pending requests</h2>
             <span className="rounded-full bg-amber-500/15 px-2.5 py-1 text-xs font-medium text-amber-300">
-              {payoutRequests.filter((item) => item.status === "pending").length} open
+              {payoutRequests.filter((item) => ["pending", "processing", "approved"].includes(item.status)).length} open
             </span>
           </div>
 
           <div className="mt-4 space-y-3">
             {loading ? (
               <p className="text-sm text-slate-400">Loading payout requests...</p>
-            ) : payoutRequests.length === 0 ? (
+            ) : loadError ? null : payoutRequests.length === 0 ? (
               <div className="rounded-2xl border border-dashed border-white/10 bg-slate-950/40 p-4 text-sm text-slate-400">
                 No payout requests yet.
               </div>
@@ -146,11 +164,12 @@ const PartnerWithdrawals = () => {
                       <p className="mt-1 text-xs text-slate-400">Requested {formatDate(request.createdAt)}</p>
                     </div>
                     <span className={`rounded-full px-2.5 py-1 text-xs font-medium capitalize ${statusStyles[request.status] || statusStyles.pending}`}>
-                      {request.status}
+                      {request.status === "paid" && !request.transferReference ? "Unverified legacy record" : request.status}
                     </span>
                   </div>
 
-                  {request.note && <p className="mt-3 text-sm text-slate-300">{request.note}</p>}
+                  {(request.adminNote || request.rejectionNote) && <p className={`mt-3 text-sm ${request.status === "rejected" ? "text-rose-300" : "text-slate-300"}`}>{request.rejectionNote || request.adminNote}</p>}
+                  {request.transferReference && <p className="mt-2 text-xs text-slate-400">Transfer reference: {request.transferReference}</p>}
                 </div>
               ))
             )}

@@ -11,7 +11,7 @@ const notificationSchema = new mongoose.Schema(
 
     type: {
       type: String,
-      enum: ["payout_approved", "payout_rejected", "payout_settled", "branch_transfer_requested", "branch_transfer_approved", "branch_transfer_rejected", "profile_update", "shop_order_received", "general"],
+      enum: ["payout_approved", "payout_rejected", "payout_settled", "partner_approve", "partner_reject", "partner_suspend", "partner_reactivate", "branch_transfer_requested", "branch_transfer_approved", "branch_transfer_rejected", "profile_update", "shop_order_received", "general"],
       default: "general",
       index: true
     },

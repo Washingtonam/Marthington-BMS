@@ -9,3 +9,10 @@ export const registerAffiliateUser = async (payload) => {
     body: JSON.stringify(payload)
   });
 };
+
+export const getPartnerInvitation = (token) => request(`/affiliate-auth/invitations/${encodeURIComponent(token)}`);
+
+export const acceptPartnerInvitation = (token, payload) => request(`/affiliate-auth/invitations/${encodeURIComponent(token)}/accept`, {
+  method: "POST",
+  body: JSON.stringify(payload)
+});

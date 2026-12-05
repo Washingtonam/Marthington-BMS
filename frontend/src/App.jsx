@@ -93,7 +93,11 @@ const PartnerConversions = lazy(() => import("./pages/PartnerConversions.jsx"));
 const PartnerWithdrawals = lazy(() => import("./pages/PartnerWithdrawals.jsx"));
 const PartnerLinkHistory = lazy(() => import("./pages/PartnerLinkHistory.jsx"));
 const PartnerGuides = lazy(() => import("./pages/PartnerGuides.jsx"));
+const PartnerTrainingVideos = lazy(() => import("./pages/PartnerTrainingVideos.jsx"));
+const PartnerMarketingMaterials = lazy(() => import("./pages/PartnerMarketingMaterials.jsx"));
 const PartnerCommission = lazy(() => import("./pages/PartnerCommission.jsx"));
+const AdminPartnerManagement = lazy(() => import("./pages/AdminPartnerManagement.jsx"));
+const AdminPartnerResources = lazy(() => import("./pages/AdminPartnerResources.jsx"));
 const AdminPayouts = lazy(() => import("./pages/AdminPayouts.jsx"));
 const AdminPartnersLedger = lazy(() => import("./pages/AdminPartnersLedger.jsx"));
 const UserGuide = lazy(() => import("./pages/UserGuide.jsx"));
@@ -243,6 +247,8 @@ const App = () => {
               <Route path="conversions" element={<PartnerConversions />} />
               <Route path="withdrawals" element={<PartnerWithdrawals />} />
               <Route path="link-history" element={<PartnerLinkHistory />} />
+              <Route path="training" element={<PartnerTrainingVideos />} />
+              <Route path="marketing" element={<PartnerMarketingMaterials />} />
               <Route path="guides" element={<PartnerGuides />} />
               <Route path="commission" element={<PartnerCommission />} />
               <Route path="profile" element={<PartnerProfile />} />
@@ -336,6 +342,8 @@ const App = () => {
               <Route path="tenants" element={<AdminTenantDirectory />} />
               <Route path="businesses" element={<AdminBusinesses />} />
               <Route path="affiliate-network" element={<AdminAffiliateNetwork />} />
+              <Route path="partner-management" element={<AdminPartnerManagement />} />
+              <Route path="partner-resources" element={<AdminPartnerResources />} />
               <Route path="communications" element={<AdminCommunications />} />
               <Route path="communications/compose" element={<AdminCommunications />} />
               <Route path="communications/chats" element={<AdminCommunications />} />

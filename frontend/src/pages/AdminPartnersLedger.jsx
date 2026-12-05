@@ -1,5 +1,6 @@
+import React from "react";
 import { useEffect, useMemo, useState } from "react";
-import { getAffiliateLedgerOverview, getPartnerPayoutHistory, getPartnersLedger, getPendingPayoutRequests, getWithdrawalHistory, rejectPayoutRequest, settlePayoutRequest, updateAffiliateSettings } from "../api/admin.js";
+import { approvePayout, getAffiliateLedgerOverview, getPartnerPayoutHistory, getPartnersLedger, getPendingPayoutRequests, getWithdrawalHistory, rejectPayoutRequest, settlePayoutRequest, updateAffiliateSettings } from "../api/admin.js";
 import SettlePayoutModal from "../components/SettlePayoutModal.jsx";
 
 const formatCurrency = (value) =>
@@ -124,17 +125,39 @@ const AdminPartnersLedger = () => {
 
   const handleApproveRequest = async (requestId) => {
     try {
-      await settlePayoutRequest(requestId, { note: "Approved by admin" });
+      await approvePayout(requestId, { note: "Marked as processing by administrator." });
       await loadPendingRequests();
       await loadLedger(page, searchTerm);
     } catch (err) {
-      setError(err.message || "Failed to settle payout request");
+      setError(err.message || "Failed to mark payout request as processing");
+    }
+  };
+
+  const handleRecordTransfer = async (requestId) => {
+    const transferReference = window.prompt("Enter the bank transfer reference after completing the manual transfer:");
+    if (transferReference === null) return;
+    if (transferReference.trim().length < 3) {
+      setError("A valid transfer reference is required.");
+      return;
+    }
+    try {
+      await settlePayoutRequest(requestId, { transferReference: transferReference.trim() });
+      await loadPendingRequests();
+      await loadLedger(page, searchTerm);
+    } catch (err) {
+      setError(err.message || "Failed to record manual transfer");
     }
   };
 
   const handleRejectRequest = async (requestId) => {
+    const note = window.prompt("Reason for rejecting this payout request:");
+    if (note === null) return;
+    if (!note.trim()) {
+      setError("Enter a rejection reason.");
+      return;
+    }
     try {
-      await rejectPayoutRequest(requestId, { note: "Rejected by admin" });
+      await rejectPayoutRequest(requestId, { note: note.trim() });
       await loadPendingRequests();
       await loadLedger(page, searchTerm);
     } catch (err) {
@@ -263,8 +286,8 @@ const AdminPartnersLedger = () => {
         <div className="rounded-3xl border border-slate-200/80 bg-white p-6 shadow-sm">
           <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
             <div>
-              <h2 className="text-xl font-semibold text-slate-900">Pending withdrawal requests</h2>
-              <p className="mt-1 text-sm text-slate-600">Approve or reject partner withdrawal requests before settlement.</p>
+              <h2 className="text-xl font-semibold text-slate-900">Open withdrawal requests</h2>
+                  <p className="mt-1 text-sm text-slate-600">Mark requests as processing, then record a transfer only after it has been manually sent.</p>
             </div>
             <div className="flex flex-wrap gap-2">
               <button onClick={openWithdrawalHistory} className="rounded-xl border border-slate-300 px-4 py-3 text-sm font-semibold text-slate-700 transition hover:bg-slate-50">View Withdrawal History</button>
@@ -300,10 +323,15 @@ const AdminPartnersLedger = () => {
                           <p>{request.bankSnapshot?.accountNumber || request.paymentDetails?.accountNumber || request?.affiliate?.accountNumber || "—"}</p>
                         </div>
                       </td>
-                      <td className="px-4 py-4 text-sm text-slate-600">{new Date(request.createdAt || request.created_at || Date.now()).toLocaleDateString("en-NG", { day: "2-digit", month: "short", year: "numeric" })}</td>
+                      <td className="px-4 py-4 text-sm text-slate-600">
+                        <p>{new Date(request.createdAt || request.created_at || Date.now()).toLocaleDateString("en-NG", { day: "2-digit", month: "short", year: "numeric" })}</p>
+                        <p className="mt-1 capitalize text-xs">{request.status}</p>
+                        {(request.adminNote || request.rejectionNote) && <p className="mt-1 max-w-xs text-xs text-amber-700">{request.rejectionNote || request.adminNote}</p>}
+                      </td>
                       <td className="px-4 py-4">
                         <div className="flex flex-wrap gap-2">
-                          <button onClick={() => handleApproveRequest(request._id)} className="rounded-full bg-emerald-600 px-3 py-1.5 text-sm font-medium text-white transition hover:bg-emerald-700">Approve & Settle</button>
+                          {request.status === "pending" && <button onClick={() => handleApproveRequest(request._id)} className="rounded-full bg-sky-600 px-3 py-1.5 text-sm font-medium text-white transition hover:bg-sky-700">Mark processing</button>}
+                          {request.status !== "pending" && <button onClick={() => handleRecordTransfer(request._id)} className="rounded-full bg-emerald-600 px-3 py-1.5 text-sm font-medium text-white transition hover:bg-emerald-700">Record manual transfer</button>}
                           <button onClick={() => handleRejectRequest(request._id)} className="rounded-full border border-slate-300 px-3 py-1.5 text-sm font-medium text-slate-700 transition hover:bg-slate-50">Reject</button>
                         </div>
                       </td>

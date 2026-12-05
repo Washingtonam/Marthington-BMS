@@ -153,7 +153,41 @@ Workflow entries contain `id`, `title`, `category`, `tag`, `route`, `routeLabel`
 
 Agent tutorial entries contain `id`, `title`, `category`, `summary`, and a list of `steps`. The Agent Guides & Tutorials page reads these from the same MongoDB-backed guide document, so super-admin guide edits are reflected without a frontend redeploy.
 
-| `GET` | `/api/affiliates/dashboard` | Authenticated affiliate | Returns agent KPIs and the current commission schedule, including `affiliate.currentRate` and `affiliate.commissionSchedule` |
+### Partner lifecycle, resources, and payouts
+
+New public applications and invitation acceptances remain `pending_approval` until a Super Admin approves them. Pending, rejected, and suspended accounts cannot access active partner features; approval creates a unique referral code once. Existing records with an affiliate code and no lifecycle status are treated as legacy active partners, preserving historical attribution and earnings. Only active partner codes may be used for new referral attribution or earn new commissions.
+
+| Method | Endpoint | Authorization | Description |
+|--------|----------|---------------|-------------|
+| `POST` | `/api/affiliate-auth/register` | Public | Create an application with `{ "name": "...", "email": "...", "password": "..." }`; returns an authenticated pending account without an affiliate code |
+| `GET` | `/api/affiliates/status` | Authenticated | Read partner application status, review note, and the code only when active |
+| `POST` | `/api/affiliates/activate` | Authenticated | Submit an application from an existing BMS account; returns pending status and does not activate a code |
+| `POST` | `/api/super-admin/partners/invitations` | Super Admin | Create a single-use invitation with `{ "email": "...", "name": "..." }`; the acceptance token expires after seven days |
+| `GET` | `/api/affiliate-auth/invitations/:token` | Public invitation token | Validate an invitation and return its target email/name without returning the token hash |
+| `POST` | `/api/affiliate-auth/invitations/:token/accept` | Public invitation token | Create or attach the invited account; acceptance remains pending until Super Admin review |
+| `GET` | `/api/super-admin/partners/applications` | Super Admin | List pending and reviewed partners, including status notes and review timestamps/actors |
+| `PATCH` | `/api/super-admin/partners/:userId/status` | Super Admin | Apply `{ "action": "approve\|reject\|suspend\|reactivate", "note": "..." }`; rejection and suspension require a reason, and every admin status change records its actor, time, action, and reason in partner history. Status updates are concurrency-guarded and notification/email delivery is reported |
+| `GET` | `/api/super-admin/partners/invitations` | Super Admin | Review invitation status and expiration; token secrets are never listed |
+| `DELETE` | `/api/super-admin/partners/invitations/:id` | Super Admin | Revoke a pending, unexpired invitation |
+| `GET` | `/api/partners/click-history?page=1&limit=25` | Active partner | Read own referral click timestamps and source labels; visitor IP addresses, browser details, and referrer URLs are not returned |
+| `GET` | `/api/partners/resources?kind=training_video\|flyer_template\|resource` | Active partner | Read published training videos, personalized flyer templates, and approved product/outreach guides |
+| `GET` | `/api/super-admin/partners/resources` | Super Admin | List draft, published, and archived partner resources |
+| `POST` | `/api/super-admin/partners/resources` | Super Admin | Create a partner resource; video links must resolve to supported YouTube/youtu.be IDs |
+| `PUT` | `/api/super-admin/partners/resources/:id` | Super Admin | Update resource content, publication state, and ordering |
+| `DELETE` | `/api/super-admin/partners/resources/:id` | Super Admin | Archive a resource so it is no longer visible to partners |
+| `GET` | `/api/affiliates/dashboard` | Active partner | Return partner KPIs, privacy-limited referred business summaries, payment-level commission entries (amount/rate snapshot/reference), and payout totals |
+| `POST` | `/api/affiliates/payouts` | Active partner | Request `{ "amount": 1000, "requestKey": "client-generated-key" }`; reserves funds atomically and returns an existing request for a repeated key |
+| `GET` | `/api/affiliates/payouts` | Active partner | Read own payout requests and settlement history |
+| `GET` | `/api/admin/payout-requests?status=pending,processing` | Super Admin | List open payout requests and bank snapshots |
+| `PUT` | `/api/admin/payout-requests/:id/approve` | Super Admin | Mark a pending request as `processing`; this does not assert a bank transfer occurred |
+| `POST` | `/api/admin/payouts/:id/settle` | Super Admin | Record a manually completed bank transfer using `{ "transferReference": "...", "note": "..." }`; only then is the request marked `paid` and funds deducted |
+| `PUT` | `/api/admin/payout-requests/:id/reject` | Super Admin | Reject with a required `{ "note": "..." }` and release the reserved amount |
+| `POST` | `/api/admin/affiliates/:id/payout` or `/api/admin/settle-payout` | Super Admin | Record a manual payout outside a partner-request flow; requires a transfer reference and cannot spend reserved funds |
+
+Manual payouts do not call a bank-transfer provider. A transfer is considered paid only when a Super Admin supplies its reference after the manual bank transfer. Request reservation, payment, rejection, and release are transaction-safe; a rejected request leaves earned wallet funds available. Older `Approved` withdrawal records and paid request records without a transfer reference are not counted as confirmed paid totals.
+
+Training embeds use only the validated YouTube video ID on `youtube-nocookie.com`, with a direct YouTube link as an alternative. Flyer templates are personalized in the partner portal; the displayed referral URL and generated QR code use the same configured public app URL and active partner code.
+
 | `GET` | `/api/admin/affiliate-settings` | BMS super-admin token | Read the global affiliate rate and commission schedule |
 | `PUT` | `/api/admin/affiliate-settings` | BMS super-admin token | Update with `{ "globalAffiliateRate": 20, "commissionSchedule": { "directReferralBonus": null, "cpaActions": [], "payoutMilestones": [] } }` |
 | `GET` | `/api/affiliates/commission-claims` | Authenticated affiliate | List the agent's own supplemental claims and outcomes |

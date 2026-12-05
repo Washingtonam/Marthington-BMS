@@ -2,10 +2,13 @@ import request from "./client.js";
 
 export const getAffiliateDashboard = async () => request("/affiliates/dashboard");
 
-export const trackAffiliateClick = async (affiliateCode) => {
+export const getPartnerApplicationStatus = async () => request("/affiliates/status");
+export const getPartnerClickHistory = async (query = "") => request(`/partners/click-history${query ? `?${query}` : ""}`);
+
+export const trackAffiliateClick = async (affiliateCode, source = "partner-link") => {
 	return request("/affiliates/track-click", {
 		method: "POST",
-		body: JSON.stringify({ affiliateCode })
+		body: JSON.stringify({ affiliateCode, source })
 	});
 };
 

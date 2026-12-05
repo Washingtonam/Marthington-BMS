@@ -6,6 +6,7 @@ import SystemSettings from "./systemSettings.model.js";
 import PayoutRequest from "../affiliates/payoutRequest.model.js";
 import AffiliatePayout from "../affiliates/affiliatePayout.model.js";
 import WithdrawalHistory from "../affiliates/withdrawalHistory.model.js";
+import { payoutOutstandingStatuses, reserveUnaccountedPayouts } from "../affiliates/payout.utils.js";
 import AffiliateClick from "../affiliates/affiliateClick.model.js";
 import Notification from "../notifications/notification.model.js";
 import Transaction from "../transactions/transaction.model.js";
@@ -536,29 +537,40 @@ const getOverview = async (req, res) => {
       "subscription.status": "active"
     });
 
-    const [affiliateTotals, pendingAffiliatePayouts, affiliateSettings, approvedWithdrawals] = await Promise.all([
-      User.aggregate([
-        { $match: { affiliateCode: { $exists: true, $ne: null } } },
-        { $group: { _id: null, totalEarned: { $sum: "$totalEarned" }, availableBalance: { $sum: "$walletBalance" }, totalPartners: { $sum: 1 } } }
-      ]),
+    const [affiliateAccounts, pendingAffiliatePayouts, affiliateSettings, paidWithdrawals] = await Promise.all([
+      User.find({ affiliateCode: { $exists: true, $ne: null } })
+        .select("walletBalance reservedPayoutBalance totalEarned")
+        .lean(),
       PayoutRequest.aggregate([
-        { $match: { status: "pending" } },
+        { $match: { status: { $in: payoutOutstandingStatuses } } },
         { $group: { _id: null, amount: { $sum: "$amountRequested" }, count: { $sum: 1 } } }
       ]),
       SystemSettings.findOne().lean(),
       WithdrawalHistory.aggregate([
-        { $match: { status: "Approved" } },
+        { $match: { status: "Paid", transferReference: { $exists: true, $nin: ["", null] } } },
         { $group: { _id: null, amount: { $sum: "$amount" } } }
       ])
     ]);
+    const openPayoutsByPartner = await PayoutRequest.aggregate([
+      { $match: { status: { $in: payoutOutstandingStatuses } } },
+      { $group: { _id: "$partnerId", amount: { $sum: "$amountRequested" } } }
+    ]);
+    const openPayoutMap = new Map(openPayoutsByPartner.map((item) => [item._id?.toString(), Number(item.amount || 0)]));
+    const affiliateTotals = affiliateAccounts.reduce((totals, affiliate) => {
+      const openAmount = Number(openPayoutMap.get(affiliate._id.toString()) || 0);
+      const reserved = Math.max(Number(affiliate.reservedPayoutBalance || 0), openAmount);
+      totals.totalEarned += Number(affiliate.totalEarned || 0);
+      totals.availableBalance += Math.max(0, Number(affiliate.walletBalance || 0) - reserved);
+      return totals;
+    }, { totalEarned: 0, availableBalance: 0 });
 
     const affiliateSummary = {
-      totalPartners: Number(affiliateTotals[0]?.totalPartners || 0),
-      totalEarned: Number(affiliateTotals[0]?.totalEarned || 0),
-      availableBalance: Number(affiliateTotals[0]?.availableBalance || 0),
+      totalPartners: affiliateAccounts.length,
+      totalEarned: affiliateTotals.totalEarned,
+      availableBalance: affiliateTotals.availableBalance,
       pendingPayouts: Number(pendingAffiliatePayouts[0]?.amount || 0),
       pendingPayoutRequests: Number(pendingAffiliatePayouts[0]?.count || 0),
-      paidPayouts: Number(approvedWithdrawals[0]?.amount || 0),
+      paidPayouts: Number(paidWithdrawals[0]?.amount || 0),
       currentRate: Number(affiliateSettings?.globalAffiliateRate ?? 10)
     };
 
@@ -1870,7 +1882,7 @@ const retryEmailCampaign = async (req, res) => {
 const listAffiliates = async (req, res) => {
   try {
     const affiliates = await User.find({ affiliateCode: { $exists: true, $ne: null } })
-      .select("name email affiliateCode walletBalance totalEarned createdAt")
+      .select("name email affiliateCode walletBalance reservedPayoutBalance totalEarned partnerStatus createdAt")
       .sort({ createdAt: -1 })
       .lean();
 
@@ -1878,7 +1890,7 @@ const listAffiliates = async (req, res) => {
       .map((affiliate) => affiliate.affiliateCode)
       .filter(Boolean);
 
-    const [clickStats, conversionStats, settings] = await Promise.all([
+    const [clickStats, conversionStats, reservationStats, settings] = await Promise.all([
       affiliateCodes.length
         ? AffiliateClick.aggregate([
             { $match: { affiliateCode: { $in: affiliateCodes } } },
@@ -1894,23 +1906,35 @@ const listAffiliates = async (req, res) => {
                 status: "credited"
               }
             },
-            { $group: { _id: "$affiliateCode", conversions: { $sum: 1 } } }
+            { $group: { _id: { affiliateCode: "$affiliateCode", business: "$business" } } },
+            { $group: { _id: "$_id.affiliateCode", conversions: { $sum: 1 } } }
           ])
         : [],
+      PayoutRequest.aggregate([
+        { $match: { status: { $in: payoutOutstandingStatuses } } },
+        { $group: { _id: "$partnerId", amount: { $sum: "$amountRequested" } } }
+      ]),
       SystemSettings.findOne()
     ]);
 
     const clickMap = new Map(clickStats.map((entry) => [entry._id, Number(entry.clicks || 0)]));
     const conversionMap = new Map(conversionStats.map((entry) => [entry._id, Number(entry.conversions || 0)]));
+    const reservationMap = new Map(reservationStats.map((entry) => [entry._id?.toString(), Number(entry.amount || 0)]));
 
     const enrichedAffiliates = affiliates.map((affiliate) => {
       const affiliateCode = affiliate.affiliateCode || "";
       const clicks = Number(clickMap.get(affiliateCode) || 0);
       const conversions = Number(conversionMap.get(affiliateCode) || 0);
       const conversionRate = clicks > 0 ? Number(((conversions / clicks) * 100).toFixed(2)) : 0;
+      const reservedPayoutBalance = Math.max(
+        Number(affiliate.reservedPayoutBalance || 0),
+        Number(reservationMap.get(affiliate._id.toString()) || 0)
+      );
 
       return {
         ...affiliate,
+        reservedPayoutBalance,
+        availableBalance: Math.max(0, Number(affiliate.walletBalance || 0) - reservedPayoutBalance),
         clicks,
         conversions,
         conversionRate
@@ -1920,11 +1944,11 @@ const listAffiliates = async (req, res) => {
     const globalRate = Number(settings?.globalAffiliateRate ?? 10);
 
     const totalPaid = await WithdrawalHistory.aggregate([
-      { $match: { status: "Approved" } },
+      { $match: { status: "Paid", transferReference: { $exists: true, $nin: ["", null] } } },
       { $group: { _id: null, total: { $sum: "$amount" } } }
     ]);
     const pendingPayouts = await PayoutRequest.aggregate([
-      { $match: { status: "pending" } },
+      { $match: { status: { $in: payoutOutstandingStatuses } } },
       { $group: { _id: null, total: { $sum: "$amountRequested" }, count: { $sum: 1 } } }
     ]);
 
@@ -2075,67 +2099,74 @@ const getOperationLog = async (req, res) => {
 
 const processAffiliatePayout = async (req, res) => {
   const session = await mongoose.startSession();
-  session.startTransaction();
-
+  const transferReference = String(req.body?.transferReference || "").trim();
+  if (transferReference.length < 3 || transferReference.length > 120) {
+    await session.endSession();
+    return res.status(400).json({ message: "Enter the bank transfer reference after completing the manual transfer." });
+  }
+  let result;
   try {
     const affiliateId = req.params.id;
-    const affiliate = await User.findById(affiliateId).session(session);
-    if (!affiliate) {
-      await session.abortTransaction();
-      return res.status(404).json({ message: "Affiliate not found" });
-    }
+    await session.withTransaction(async () => {
+      await reserveUnaccountedPayouts(affiliateId, session);
+      const affiliate = await User.findById(affiliateId).session(session);
+      if (!affiliate) throw Object.assign(new Error("Affiliate not found"), { statusCode: 404 });
 
-    const amount = Number(affiliate.walletBalance || 0);
-    if (amount <= 0) {
-      await session.abortTransaction();
-      return res.status(400).json({ message: "No balance to payout" });
-    }
+      const amount = Number(affiliate.walletBalance || 0) - Number(affiliate.reservedPayoutBalance || 0);
+      if (amount <= 0) throw Object.assign(new Error("No available balance to pay out"), { statusCode: 400 });
+      const now = new Date();
+      const debited = await User.findOneAndUpdate(
+        {
+          _id: affiliate._id,
+          $expr: {
+            $gte: [
+              { $subtract: [{ $ifNull: ["$walletBalance", 0] }, { $ifNull: ["$reservedPayoutBalance", 0] }] },
+              amount
+            ]
+          }
+        },
+        { $inc: { walletBalance: -amount } },
+        { new: true, session }
+      );
+      if (!debited) throw Object.assign(new Error("Insufficient available balance"), { statusCode: 409 });
 
-    const payout = await PayoutRequest.create({
-      partnerId: affiliate._id,
-      affiliate: affiliate._id,
-      affiliateCode: affiliate.affiliateCode || "",
-      amountRequested: amount,
-      status: "paid",
-      processedAt: new Date()
-    }, { session });
+      const [payout] = await PayoutRequest.create([{
+        partnerId: affiliate._id,
+        affiliate: affiliate._id,
+        affiliateCode: affiliate.affiliateCode || "",
+        amountRequested: amount,
+        status: "paid",
+        processedAt: now,
+        paidAt: now,
+        processedBy: req.user._id,
+        transferReference,
+        reservationRecorded: true
+      }], { session });
 
-    await User.findByIdAndUpdate(
-      affiliate._id,
-      { $inc: { walletBalance: -amount } },
-      { session }
-    );
-
-    await WithdrawalHistory.create([{
-      partnerId: affiliate._id,
-      payoutRequestId: payout._id,
-      amount,
-      status: "Approved",
-      note: "Settled by admin",
-      date: new Date()
-    }], { session });
-
-    await SystemSettings.findOneAndUpdate(
-      {},
-      { $inc: { totalCommissionsCleared: amount } },
-      { session, upsert: true, new: true }
-    );
-
-    await Notification.create([{
-      recipient: affiliate._id,
-      type: "payout_settled",
-      title: "Payout Processed Successfully",
-      message: `Your payout of ₦${amount.toLocaleString()} has been approved and processed to your bank account.`,
-      amount,
-      actionUrl: "/partners/dashboard"
-    }], { session });
-
-    await session.commitTransaction();
-
-    res.json({ message: "Payout cleared", amount, payoutId: payout._id });
+      await WithdrawalHistory.create([{
+        partnerId: affiliate._id,
+        payoutRequestId: payout._id,
+        amount,
+        status: "Paid",
+        note: "Manual bank transfer confirmed by administrator.",
+        transferReference,
+        processedBy: req.user._id,
+        date: now
+      }], { session });
+      await SystemSettings.findOneAndUpdate({}, { $inc: { totalCommissionsCleared: amount } }, { session, upsert: true, new: true });
+      await Notification.create([{
+        recipient: affiliate._id,
+        type: "payout_settled",
+        title: "Partner payout recorded",
+        message: `Your manual bank transfer of ₦${amount.toLocaleString()} was confirmed. Reference: ${transferReference}.`,
+        amount,
+        actionUrl: "/partners/withdrawals"
+      }], { session });
+      result = { amount, payoutId: payout._id };
+    });
+    res.json({ message: "Manual bank transfer recorded as paid.", ...result });
   } catch (err) {
-    await session.abortTransaction();
-    res.status(500).json({ message: err.message });
+    res.status(err.statusCode || 500).json({ message: err.message });
   } finally {
     session.endSession();
   }
@@ -2146,7 +2177,10 @@ const listPayoutRequests = async (req, res) => {
   try {
     const { status, page = 1, limit = 50 } = req.query;
     const q = {};
-    if (status) q.status = status;
+    if (status) {
+      const statuses = String(status).split(",").map((item) => item.trim()).filter(Boolean);
+      q.status = statuses.length > 1 ? { $in: statuses } : statuses[0];
+    }
 
     const skip = (Number(page) - 1) * Number(limit);
 
@@ -2166,154 +2200,182 @@ const listPayoutRequests = async (req, res) => {
 
 const settlePayoutRequest = async (req, res) => {
   const session = await mongoose.startSession();
-  session.startTransaction();
+  const transferReference = String(req.body?.transferReference || "").trim();
+  const adminNote = String(req.body?.note || "").trim();
+  if (transferReference.length < 3 || transferReference.length > 120) {
+    await session.endSession();
+    return res.status(400).json({ message: "Enter the bank transfer reference after completing the manual transfer." });
+  }
+  let updatedPayout = null;
 
   try {
     const payoutId = req.params.id;
-    
-    // Step 1: Fetch the payout request to validate and extract partnerId
-    const payout = await PayoutRequest.findById(payoutId).session(session);
-    if (!payout) {
-      await session.abortTransaction();
-      return res.status(404).json({ message: "Payout request not found" });
-    }
+    await session.withTransaction(async () => {
+      const payout = await PayoutRequest.findById(payoutId).session(session);
+      if (!payout) throw Object.assign(new Error("Payout request not found"), { statusCode: 404 });
+      if (!payoutOutstandingStatuses.includes(payout.status)) {
+        throw Object.assign(new Error("Only an open payout request can be marked paid."), { statusCode: 409 });
+      }
 
-    if (payout.status !== "pending") {
-      await session.abortTransaction();
-      return res.status(400).json({ message: "Request already processed" });
-    }
+      const partnerId = payout.partnerId || payout.affiliate;
+      if (!partnerId) throw Object.assign(new Error("Payout request is missing its partner reference."), { statusCode: 400 });
+      const amountRequested = Number(payout.amountRequested || 0);
+      if (!Number.isFinite(amountRequested) || amountRequested <= 0) {
+        throw Object.assign(new Error("Invalid payout amount."), { statusCode: 400 });
+      }
 
-    // Step 2: Extract and preserve partnerId from the found document
-    const partnerId = payout.partnerId || payout.affiliate;
-    if (!partnerId) {
-      await session.abortTransaction();
-      return res.status(400).json({ message: "Payout request missing partner reference" });
-    }
+      await reserveUnaccountedPayouts(partnerId, session);
+      const now = new Date();
+      const reservedPartner = await User.findOneAndUpdate(
+        {
+          _id: partnerId,
+          walletBalance: { $gte: amountRequested },
+          reservedPayoutBalance: { $gte: amountRequested }
+        },
+        { $inc: { walletBalance: -amountRequested, reservedPayoutBalance: -amountRequested } },
+        { new: true, session }
+      );
+      if (!reservedPartner) throw Object.assign(new Error("Reserved balance is no longer available for this payout."), { statusCode: 409 });
 
-    const amountRequested = Number(payout.amountRequested || 0);
-    if (amountRequested <= 0) {
-      await session.abortTransaction();
-      return res.status(400).json({ message: "Invalid payout amount" });
-    }
+      updatedPayout = await PayoutRequest.findOneAndUpdate(
+        { _id: payoutId, status: { $in: payoutOutstandingStatuses } },
+        {
+          $set: {
+            status: "paid",
+            processedAt: now,
+            paidAt: now,
+            processedBy: req.user._id,
+            transferReference,
+            adminNote,
+            reservationRecorded: true
+          }
+        },
+        { session, new: true, runValidators: true }
+      );
+      if (!updatedPayout) throw Object.assign(new Error("Payout request was already processed."), { statusCode: 409 });
 
-    // Step 3: Find the Partner and validate balance
-    const partner = await User.findById(partnerId).session(session);
-    if (!partner) {
-      await session.abortTransaction();
-      return res.status(404).json({ message: "Partner not found" });
-    }
-
-    if (Number(partner.walletBalance || 0) < amountRequested) {
-      await session.abortTransaction();
-      return res.status(400).json({ message: "Insufficient wallet balance for this payout" });
-    }
-
-    // Step 4: Update PayoutRequest status using findByIdAndUpdate (safer than save)
-    // This ensures partnerId is preserved and all required fields are maintained
-    const updatedPayout = await PayoutRequest.findByIdAndUpdate(
-      payoutId,
-      {
-        status: "paid",
-        processedAt: new Date(),
-        adminNote: req.body.note || ""
-      },
-      { session, new: true, runValidators: true }
-    );
-
-    if (!updatedPayout) {
-      await session.abortTransaction();
-      return res.status(404).json({ message: "Failed to update payout request" });
-    }
-
-    // Step 5: Deduct from partner wallet balance
-    await User.findByIdAndUpdate(
-      partnerId,
-      { $inc: { walletBalance: -amountRequested } },
-      { session }
-    );
-
-    // Step 6: Create WithdrawalHistory record
-    await WithdrawalHistory.create([
-      {
-        partnerId: partnerId,
+      await WithdrawalHistory.create([{
+        partnerId,
         payoutRequestId: payout._id,
         amount: amountRequested,
-        status: "Approved",
-        note: req.body.note || "",
-        date: new Date()
-      }
-    ], { session });
-
-    await SystemSettings.findOneAndUpdate(
-      {},
-      { $inc: { totalCommissionsCleared: amountRequested } },
-      { session, upsert: true, new: true }
-    );
-
-    // Step 7: Create notification for partner
-    await Notification.create([
-      {
+        status: "Paid",
+        note: adminNote,
+        transferReference,
+        processedBy: req.user._id,
+        date: now
+      }], { session });
+      await SystemSettings.findOneAndUpdate({}, { $inc: { totalCommissionsCleared: amountRequested } }, { session, upsert: true, new: true });
+      await Notification.create([{
         recipient: partnerId,
-        type: "payout_approved",
-        title: "Withdrawal Approved",
-        message: `Your withdrawal request of ₦${amountRequested.toLocaleString()} has been approved and sent to your bank account.`,
+        type: "payout_settled",
+        title: "Partner payout recorded",
+        message: `Your manual bank transfer of ₦${amountRequested.toLocaleString()} was confirmed. Reference: ${transferReference}.`,
         amount: amountRequested,
         payoutRequestId: payout._id,
-        actionUrl: "/partners/dashboard"
-      }
-    ], { session });
+        actionUrl: "/partners/withdrawals"
+      }], { session });
+    });
 
-    await session.commitTransaction();
-
-    res.json({ message: "Payout settled successfully", payout: updatedPayout });
+    res.json({ message: "Manual bank transfer recorded as paid.", payout: updatedPayout });
   } catch (err) {
-    await session.abortTransaction();
     console.error("SETTLE PAYOUT ERROR:", err);
-    res.status(500).json({ message: err.message });
+    res.status(err.statusCode || 500).json({ message: err.message });
   } finally {
     session.endSession();
   }
 };
 
 const rejectPayoutRequest = async (req, res) => {
+  const session = await mongoose.startSession();
+  const note = String(req.body?.note || "").trim();
+  if (!note || note.length > 1000) {
+    await session.endSession();
+    return res.status(400).json({ message: "A rejection note of 1–1000 characters is required." });
+  }
+  let rejectedPayout = null;
   try {
-    const id = req.params.id;
-    const payout = await PayoutRequest.findById(id);
-    if (!payout) return res.status(404).json({ message: "Payout request not found" });
-    if (payout.status !== "pending") return res.status(400).json({ message: "Request already processed" });
+    await session.withTransaction(async () => {
+      const payout = await PayoutRequest.findById(req.params.id).session(session);
+      if (!payout) throw Object.assign(new Error("Payout request not found."), { statusCode: 404 });
+      if (!payoutOutstandingStatuses.includes(payout.status)) {
+        throw Object.assign(new Error("Only an open payout request can be rejected."), { statusCode: 409 });
+      }
+      const partnerId = payout.partnerId || payout.affiliate;
+      if (!partnerId) throw Object.assign(new Error("Payout request is missing its partner reference."), { statusCode: 400 });
+      await reserveUnaccountedPayouts(partnerId, session);
+      const amount = Number(payout.amountRequested || 0);
+      const now = new Date();
+      const partner = await User.findOneAndUpdate(
+        { _id: partnerId, reservedPayoutBalance: { $gte: amount } },
+        { $inc: { reservedPayoutBalance: -amount } },
+        { new: true, session }
+      );
+      if (!partner) throw Object.assign(new Error("Reserved payout balance could not be released."), { statusCode: 409 });
 
-    payout.status = "rejected";
-    payout.processedAt = new Date();
-    payout.adminNote = req.body.note || "Rejected by admin";
-    await payout.save();
+      rejectedPayout = await PayoutRequest.findOneAndUpdate(
+        { _id: payout._id, status: { $in: payoutOutstandingStatuses } },
+        {
+          $set: {
+            status: "rejected",
+            processedAt: now,
+            processedBy: req.user._id,
+            adminNote: note,
+            rejectionNote: note,
+            reservationRecorded: true
+          }
+        },
+        { new: true, session }
+      );
+      if (!rejectedPayout) throw Object.assign(new Error("Payout request was already processed."), { statusCode: 409 });
 
-    await WithdrawalHistory.create({
-      partnerId: payout.partnerId || payout.affiliate,
-      payoutRequestId: payout._id,
-      amount: Number(payout.amountRequested || 0),
-      status: "Rejected",
-      note: payout.adminNote,
-      date: new Date()
+      await WithdrawalHistory.create([{
+        partnerId,
+        payoutRequestId: payout._id,
+        amount,
+        status: "Rejected",
+        note,
+        processedBy: req.user._id,
+        date: now
+      }], { session });
+      await Notification.create([{
+        recipient: partnerId,
+        type: "payout_rejected",
+        title: "Withdrawal request rejected",
+        message: `Your payout request of ₦${amount.toLocaleString()} was rejected. ${note}`,
+        amount,
+        payoutRequestId: payout._id,
+        actionUrl: "/partners/withdrawals"
+      }], { session });
     });
-
-    await Notification.create({
-      recipient: payout.partnerId || payout.affiliate,
-      type: "payout_rejected",
-      title: "Withdrawal Rejected",
-      message: `Your withdrawal request of ₦${Number(payout.amountRequested || 0).toLocaleString()} was rejected. ${payout.adminNote}`,
-      amount: Number(payout.amountRequested || 0),
-      payoutRequestId: payout._id,
-      actionUrl: "/partners/dashboard"
-    });
-
-    res.json({ message: "Payout rejected", payout });
+    res.json({ message: "Payout request rejected and reserved funds released.", payout: rejectedPayout });
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    res.status(err.statusCode || 500).json({ message: err.message });
+  } finally {
+    session.endSession();
   }
 };
 
 const approvePayoutRequest = async (req, res) => {
-  return settlePayoutRequest(req, res);
+  const note = String(req.body?.note || "").trim();
+  if (note.length > 1000) return res.status(400).json({ message: "Admin note must be 1000 characters or fewer." });
+  try {
+    const payout = await PayoutRequest.findOneAndUpdate(
+      { _id: req.params.id, status: "pending" },
+      {
+        $set: {
+          status: "processing",
+          processedAt: new Date(),
+          processedBy: req.user._id,
+          adminNote: note
+        }
+      },
+      { new: true, runValidators: true }
+    );
+    if (!payout) return res.status(409).json({ message: "Only a pending payout request can be marked as processing." });
+    return res.json({ message: "Request marked as processing. Confirm the manual bank transfer separately.", payout });
+  } catch (err) {
+    return res.status(500).json({ message: err.message });
+  }
 };
 
 // 🔥 PARTNERS LEDGER WITH FULL PROFILE DETAILS
@@ -2365,6 +2427,7 @@ const getPartnersLedger = async (req, res) => {
           phone: { $ifNull: ["$affiliateData.phoneNumber", "$affiliateData.phone"] },
           address: "$affiliateData.address",
           walletBalance: "$affiliateData.walletBalance",
+          reservedPayoutBalance: "$affiliateData.reservedPayoutBalance",
           totalEarned: "$affiliateData.totalEarned",
           bankName: { $ifNull: ["$affiliateData.bankName", "$affiliateData.paymentDetails.bankName"] },
           accountNumber: { $ifNull: ["$affiliateData.accountNumber", "$affiliateData.paymentDetails.accountNumber"] },
@@ -2395,97 +2458,89 @@ const getPartnersLedger = async (req, res) => {
 // 🔥 SETTLE BALANCE - ATOMIC TRANSACTION
 const settleBalance = async (req, res) => {
   const session = await mongoose.startSession();
-  session.startTransaction();
+  const transferReference = String(req.body?.transferReference || "").trim();
+  if (transferReference.length < 3 || transferReference.length > 120) {
+    await session.endSession();
+    return res.status(400).json({ message: "Enter the bank transfer reference after completing the manual transfer." });
+  }
+  let result;
 
   try {
     const { affiliateId, amount, note } = req.body;
-
-    if (!affiliateId || !amount || amount <= 0) {
-      await session.abortTransaction();
-      return res.status(400).json({ message: "Invalid affiliate ID or amount" });
-    }
-
-    const affiliate = await User.findById(affiliateId).session(session);
-    if (!affiliate) {
-      await session.abortTransaction();
-      return res.status(404).json({ message: "Affiliate not found" });
-    }
-
-    if (Number(affiliate.walletBalance || 0) < Number(amount)) {
-      await session.abortTransaction();
-      return res.status(400).json({ message: "Insufficient wallet balance" });
-    }
-
     const settledAmount = Number(amount);
-
-    await User.findByIdAndUpdate(
-      affiliateId,
-      { $inc: { walletBalance: -settledAmount } },
-      { session }
-    );
-
-    const payout = await PayoutRequest.create([{
-      partnerId: affiliateId,
-      affiliate: affiliateId,
-      affiliateCode: affiliate.affiliateCode || "",
-      amountRequested: settledAmount,
-      status: "paid",
-      adminNote: note || "Settled by admin",
-      processedAt: new Date()
-    }], { session });
-
-    await WithdrawalHistory.create([
-      {
-        partnerId: affiliateId,
-        payoutRequestId: payout[0]._id,
-        amount: settledAmount,
-        status: "Approved",
-        date: new Date(),
-        note: note || ""
-      }
-    ], { session });
-
-    const settings = await SystemSettings.findOne({}).session(session);
-    if (settings) {
-      settings.globalAffiliateRate = Number(settings.globalAffiliateRate ?? 10);
-      await settings.save({ session });
+    if (!affiliateId || !Number.isFinite(settledAmount) || settledAmount <= 0) {
+      return res.status(400).json({ message: "Invalid partner ID or payout amount." });
     }
 
-    await SystemSettings.findOneAndUpdate(
-      {},
-      { $inc: { totalCommissionsCleared: settledAmount } },
-      { session, upsert: true, new: true }
-    );
+    await session.withTransaction(async () => {
+      await reserveUnaccountedPayouts(affiliateId, session);
+      const affiliate = await User.findById(affiliateId).session(session);
+      if (!affiliate) throw Object.assign(new Error("Partner not found."), { statusCode: 404 });
 
-    await Notification.create(
-      [{
+      const now = new Date();
+      const debited = await User.findOneAndUpdate(
+        {
+          _id: affiliateId,
+          $expr: {
+            $gte: [
+              { $subtract: [{ $ifNull: ["$walletBalance", 0] }, { $ifNull: ["$reservedPayoutBalance", 0] }] },
+              settledAmount
+            ]
+          }
+        },
+        { $inc: { walletBalance: -settledAmount } },
+        { new: true, session }
+      );
+      if (!debited) throw Object.assign(new Error("Insufficient available balance."), { statusCode: 409 });
+
+      const [payout] = await PayoutRequest.create([{
+        partnerId: affiliateId,
+        affiliate: affiliateId,
+        affiliateCode: affiliate.affiliateCode || "",
+        amountRequested: settledAmount,
+        status: "paid",
+        adminNote: note || "Manual transfer confirmed by administrator.",
+        processedAt: now,
+        paidAt: now,
+        processedBy: req.user._id,
+        transferReference,
+        reservationRecorded: true
+      }], { session });
+      await WithdrawalHistory.create([{
+        partnerId: affiliateId,
+        payoutRequestId: payout._id,
+        amount: settledAmount,
+        status: "Paid",
+        date: now,
+        note: note || "Manual transfer confirmed by administrator.",
+        transferReference,
+        processedBy: req.user._id
+      }], { session });
+
+      await SystemSettings.findOneAndUpdate({}, { $inc: { totalCommissionsCleared: settledAmount } }, { session, upsert: true, new: true });
+      await Notification.create([{
         recipient: affiliateId,
         type: "payout_settled",
-        title: "Payout Processed Successfully",
-        message: `Your payout of ₦${settledAmount.toLocaleString()} has been approved and processed to your bank account (${affiliate.paymentDetails?.bankName || "Your Bank"}). ${note ? `Note: ${note}` : ""}`,
+        title: "Partner payout recorded",
+        message: `Your manual bank transfer of ₦${settledAmount.toLocaleString()} was confirmed. Reference: ${transferReference}. ${note || ""}`.trim(),
         amount: settledAmount,
-        payoutRequestId: payout[0]._id,
-        actionUrl: "/partners/dashboard"
-      }],
-      { session }
-    );
-
-    await session.commitTransaction();
-
-    res.json({
-      message: "Balance settled successfully",
-      affiliate: {
-        name: affiliate.name,
-        email: affiliate.email,
-        newWalletBalance: Number(affiliate.walletBalance || 0) - settledAmount,
-        settledAmount
-      }
+        payoutRequestId: payout._id,
+        actionUrl: "/partners/withdrawals"
+      }], { session });
+      result = {
+        affiliate: {
+          name: affiliate.name,
+          email: affiliate.email,
+          newWalletBalance: Number(debited.walletBalance || 0),
+          settledAmount,
+          transferReference
+        }
+      };
     });
-
+    return res.json({ message: "Manual bank transfer recorded as paid.", ...result });
   } catch (err) {
-    await session.abortTransaction();
     console.error("SETTLE BALANCE ERROR:", err);
-    res.status(500).json({ message: err.message });
+    return res.status(err.statusCode || 500).json({ message: err.message });
   } finally {
     session.endSession();
   }

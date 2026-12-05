@@ -4,11 +4,13 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { MemoryRouter } from "react-router-dom";
 import PartnerCommission from "../pages/PartnerCommission.jsx";
 import PartnerGuides from "../pages/PartnerGuides.jsx";
+import PartnerConversions from "../pages/PartnerConversions.jsx";
 
 vi.mock("../api/affiliates.js", () => ({
   getAffiliateDashboard: vi.fn(),
   getCommissionClaims: vi.fn(),
-  submitCpaClaim: vi.fn()
+  submitCpaClaim: vi.fn(),
+  getPartnerClickHistory: vi.fn()
 }));
 vi.mock("../api/userGuide.js", () => ({
   getUserGuide: vi.fn()
@@ -106,5 +108,37 @@ describe("agent feature pages", () => {
 
     expect(await screen.findByRole("heading", { name: "Review a campaign" })).toBeTruthy();
     expect(screen.getByText("Compare tracked traffic.")).toBeTruthy();
+  });
+
+  it("shows a payment-level commission history without exposing referred owners' contact details", async () => {
+    getAffiliateDashboard.mockResolvedValue({
+      referrals: [{
+        businessId: "business-1",
+        businessName: "Northwind Traders",
+        industry: "Retail",
+        isPro: true,
+        converted: true,
+        commissionEarned: 2000,
+        referredAt: "12 Jan 2026"
+      }],
+      conversions: [{
+        paymentId: "payment-1",
+        businessName: "Northwind Traders",
+        industry: "Retail",
+        joinedAt: "12 Jan 2026",
+        amountPaid: 10000,
+        rateApplied: 20,
+        commission: 2000,
+        status: "Paid"
+      }]
+    });
+
+    render(<PartnerConversions />);
+
+    expect(await screen.findByText("Payment-level commission history")).toBeTruthy();
+    expect(screen.getByText("₦10,000")).toBeTruthy();
+    expect(screen.getByText("20%")).toBeTruthy();
+    expect(screen.getAllByText("₦2,000").length).toBeGreaterThan(0);
+    expect(screen.queryByText(/owner@example\.com/)).toBeNull();
   });
 });

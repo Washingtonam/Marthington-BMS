@@ -11,6 +11,9 @@ vi.mock("../context/AuthContext.jsx", () => ({
   })
 }));
 vi.mock("../components/AdminModeToggle.jsx", () => ({ default: () => <div>Mode</div> }));
+vi.mock("../api/affiliates.js", () => ({
+  getPartnerApplicationStatus: vi.fn().mockResolvedValue({ status: "active", affiliateCode: "PARTNER" })
+}));
 
 describe("partner layout appearance", () => {
   afterEach(() => {
@@ -45,8 +48,10 @@ describe("partner layout appearance", () => {
     const commissionLink = screen.getByRole("link", { name: /Commission Tiers & Structure/ });
     expect(commissionLink.getAttribute("href")).toBe("/partners/commission");
     expect(commissionLink.className).toContain("bg-emerald-50");
-    expect(screen.getByText("Agent Portal")).toBeTruthy();
+    expect(screen.getByText("Partner Portal")).toBeTruthy();
     expect(screen.getByRole("link", { name: /Guides & Tutorials/ }).getAttribute("href")).toBe("/partners/guides");
+    expect(screen.getByRole("link", { name: /Training Videos/ }).getAttribute("href")).toBe("/partners/training");
+    expect(screen.getByRole("link", { name: /Marketing Materials/ }).getAttribute("href")).toBe("/partners/marketing");
     expect(screen.getByRole("link", { name: /Dashboard/ }).getAttribute("href")).toBe("/partners/dashboard");
     expect(screen.getByRole("link", { name: /Live Conversions/ }).getAttribute("href")).toBe("/partners/conversions");
     expect(screen.getByRole("link", { name: /Withdrawals & Payouts/ }).getAttribute("href")).toBe("/partners/withdrawals");

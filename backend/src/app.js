@@ -43,6 +43,7 @@ import userGuideRoutes from "./modules/admin/userGuide.routes.js";
 import videoExportRoutes from "./modules/videoExport/videoExport.routes.js";
 import remoteJobRoutes from "./modules/remoteJobs/remoteJob.routes.js";
 import webinarRoutes from "./modules/webinars/webinar.routes.js";
+import partnerRoutes from "./modules/partners/partner.routes.js";
 
 const app = express();
 
@@ -97,6 +98,7 @@ app.use("/api/products", productRoutes);
 app.use("/api/shop", shopRoutes);
 app.use("/api/remote-jobs", remoteJobRoutes);
 app.use("/api", webinarRoutes);
+app.use("/api", partnerRoutes);
 app.use("/api/sales", salesRoutes);
 app.use("/api/users", userRoutes);
 app.use("/api/business", businessRoutes);

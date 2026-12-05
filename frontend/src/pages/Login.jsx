@@ -23,6 +23,7 @@ const Login = () => {
   const { login, isAuthenticated, user } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
+  const [notice] = useState(location.state?.message || "");
   const redirectPath = new URLSearchParams(location.search).get("next") || "/app";
 
   // 🔥 SMART REDIRECT IF ALREADY LOGGED IN
@@ -86,6 +87,7 @@ const Login = () => {
             </p>
           </div>
 
+          {notice && <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{notice}</div>}
           {import.meta.env.VITE_AFFILIATE_DEMO_MODE === "true" && (
             <div className="form-error" role="status">
               Demo mode is browser-only. No password is saved, and no real commission or payout actions are sent.

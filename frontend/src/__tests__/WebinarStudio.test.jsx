@@ -7,6 +7,7 @@ import WebinarStudio, {
   clampPipGeometry,
   clampSplitRatio,
   createValidatedPersonMask,
+  downloadRecordedVideo,
   getPipRect,
   movePipGeometry,
   resolvePersonCategoryIndex,
@@ -17,7 +18,12 @@ vi.mock("../api/webinars.js", () => ({
   uploadWebinarVideo: vi.fn(),
 }));
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 describe("Webinar browser studio", () => {
   it("uses the model's person label to select the foreground category", () => {
@@ -63,6 +69,34 @@ describe("Webinar browser studio", () => {
     expect(clampSplitRatio(0.1)).toBe(0.25);
     expect(clampSplitRatio(0.9)).toBe(0.75);
     expect(clampSplitRatio(0.6)).toBe(0.6);
+  });
+
+  it("downloads local MP4 and WebM copies with matching extensions and revokes their URLs", () => {
+    const mp4 = new Blob(["mp4"], { type: "video/mp4" });
+    const webm = new Blob(["webm"], { type: "video/webm;codecs=vp9,opus" });
+    const createObjectURL = vi.fn()
+      .mockReturnValueOnce("blob:recording-mp4")
+      .mockReturnValueOnce("blob:recording-webm");
+    const revokeObjectURL = vi.fn();
+    const downloads = [];
+
+    vi.useFakeTimers();
+    vi.stubGlobal("URL", { createObjectURL, revokeObjectURL });
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function click() {
+      downloads.push({ href: this.href, filename: this.download });
+    });
+
+    const savedAt = new Date("2026-12-05T19:00:00.000Z");
+    downloadRecordedVideo(mp4, savedAt);
+    downloadRecordedVideo(webm, savedAt);
+
+    expect(downloads).toEqual([
+      { href: "blob:recording-mp4", filename: "webinar-recording-2026-12-05T19-00-00-000Z.mp4" },
+      { href: "blob:recording-webm", filename: "webinar-recording-2026-12-05T19-00-00-000Z.webm" },
+    ]);
+
+    vi.runAllTimers();
+    expect(revokeObjectURL.mock.calls).toEqual([["blob:recording-mp4"], ["blob:recording-webm"]]);
   });
 
   it("keeps capture unavailable when this browser has no screen-share API", async () => {

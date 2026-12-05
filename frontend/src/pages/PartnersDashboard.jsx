@@ -66,8 +66,8 @@ const PartnerDashboard = () => {
   }, [user?.affiliateCode]);
 
   const affiliateCode = dashboardData.affiliate?.affiliateCode || user?.affiliateCode || "";
-  const referralBaseUrl = import.meta.env.VITE_PUBLIC_APP_URL || window.location.origin;
-  const referralLink = `${referralBaseUrl}/register?ref=${affiliateCode}`;
+  const referralBaseUrl = String(import.meta.env.VITE_PUBLIC_APP_URL || window.location.origin).replace(/\/+$/, "");
+  const referralLink = `${referralBaseUrl}/#/register?ref=${encodeURIComponent(affiliateCode)}`;
 
   const metrics = [
     {

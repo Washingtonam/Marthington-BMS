@@ -33,7 +33,7 @@ describe("Admin layout navigation", () => {
     );
 
     expect(await screen.findByText("Super Admin")).toBeTruthy();
-    fireEvent.click(screen.getByRole("link", { name: /Agent ledger/ }));
+    fireEvent.click(screen.getByRole("link", { name: /Partner ledger/ }));
     expect(await screen.findByText("Agent ledger details")).toBeTruthy();
     expect(screen.getByRole("navigation", { name: "Super admin navigation" })).toBeTruthy();
     expect(screen.getByAltText("Marthington")).toBeTruthy();
