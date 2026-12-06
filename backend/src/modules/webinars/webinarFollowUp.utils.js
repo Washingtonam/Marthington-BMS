@@ -15,6 +15,18 @@ export const FOLLOW_UP_SEGMENT_LABELS = {
 };
 
 export const MAX_FOLLOW_UP_DELAY_MINUTES = 43200;
+export const MAX_FOLLOW_UP_STEPS = 12;
+
+export const getSequenceSteps = (sequence) => (
+  Array.isArray(sequence?.steps) && sequence.steps.length
+    ? sequence.steps
+    : [{
+        stepId: "legacy",
+        delayMinutes: sequence?.delayMinutes ?? 60,
+        subject: sequence?.subject || "",
+        messageTemplate: sequence?.messageTemplate || "",
+      }]
+);
 
 export const getAttendeeSegment = (attendee) => {
   if (attendee.paymentStatus === "paid") return "paid";
@@ -34,11 +46,14 @@ export const getSegmentEnteredAt = (attendee, segment) => ({
 
 export const validateFollowUpConfig = (payload, segment) => {
   const purpose = payload.purpose === "operational" ? "operational" : "promotional";
-  const delayMinutes = Number(payload.delayMinutes);
-  const subject = typeof payload.subject === "string" ? payload.subject.trim() : "";
-  const messageTemplate = typeof payload.messageTemplate === "string"
-    ? payload.messageTemplate.trim()
-    : "";
+  const rawSteps = Array.isArray(payload.steps)
+    ? payload.steps
+    : [{
+        stepId: "legacy",
+        delayMinutes: payload.delayMinutes,
+        subject: payload.subject,
+        messageTemplate: payload.messageTemplate,
+      }];
   if (!FOLLOW_UP_SEGMENTS.includes(segment)) {
     return { error: "Choose a valid attendee segment." };
   }
@@ -48,19 +63,45 @@ export const validateFollowUpConfig = (payload, segment) => {
   if (segment !== "paid" && purpose !== "promotional") {
     return { error: "Operational follow-ups are limited to paid attendees." };
   }
-  if (!Number.isInteger(delayMinutes) || delayMinutes < 0 || delayMinutes > MAX_FOLLOW_UP_DELAY_MINUTES) {
-    return { error: `Delay must be between 0 and ${MAX_FOLLOW_UP_DELAY_MINUTES} minutes.` };
+  if (!rawSteps.length || rawSteps.length > MAX_FOLLOW_UP_STEPS) {
+    return { error: `A sequence must contain between 1 and ${MAX_FOLLOW_UP_STEPS} steps.` };
   }
-  if (!subject || subject.length > 200 || !messageTemplate || messageTemplate.length > 10000) {
-    return { error: "A subject and message template are required (up to 10,000 characters)." };
+  const seenStepIds = new Set();
+  let totalDelay = 0;
+  const steps = [];
+  for (const [index, rawStep] of rawSteps.entries()) {
+    const stepId = typeof rawStep.stepId === "string" ? rawStep.stepId.trim() : `step-${index + 1}`;
+    const delayMinutes = Number(rawStep.delayMinutes);
+    const subject = typeof rawStep.subject === "string" ? rawStep.subject.trim() : "";
+    const messageTemplate = typeof rawStep.messageTemplate === "string"
+      ? rawStep.messageTemplate.trim()
+      : "";
+    if (!/^[a-zA-Z0-9_-]{1,80}$/.test(stepId) || seenStepIds.has(stepId)) {
+      return { error: "Each sequence step needs a unique valid step ID." };
+    }
+    if (!Number.isInteger(delayMinutes) || delayMinutes < 0 || delayMinutes > MAX_FOLLOW_UP_DELAY_MINUTES) {
+      return { error: `Each delay must be between 0 and ${MAX_FOLLOW_UP_DELAY_MINUTES} minutes.` };
+    }
+    totalDelay += delayMinutes;
+    if (totalDelay > MAX_FOLLOW_UP_DELAY_MINUTES) {
+      return { error: `The combined sequence delay cannot exceed ${MAX_FOLLOW_UP_DELAY_MINUTES} minutes.` };
+    }
+    if (!subject || subject.length > 200 || !messageTemplate || messageTemplate.length > 10000) {
+      return { error: "Every step needs a subject and message template (up to 10,000 characters)." };
+    }
+    seenStepIds.add(stepId);
+    steps.push({ stepId, delayMinutes, subject, messageTemplate });
   }
+  const firstStep = steps[0];
   return {
     value: {
       enabled: payload.enabled === true,
       purpose,
-      delayMinutes,
-      subject,
-      messageTemplate,
+      deliveryMode: payload.deliveryMode === "manual_review" ? "manual_review" : "automatic",
+      steps,
+      delayMinutes: firstStep.delayMinutes,
+      subject: firstStep.subject,
+      messageTemplate: firstStep.messageTemplate,
     },
   };
 };

@@ -4,6 +4,11 @@ import { useLocation, useNavigate } from "react-router-dom";
 import TenantMessageModal from "../components/TenantMessageModal.jsx";
 import AdminBusinessChatInbox from "../components/AdminBusinessChatInbox.jsx";
 import request from "../api/client.js";
+import {
+  getWebinarFollowUpContacts,
+  listWebinarFollowUpTemplates,
+  sendManualWebinarFollowUp,
+} from "../api/webinars.js";
 
 const reportSections = [
   ["summary", "Financial summary"],
@@ -38,6 +43,10 @@ const formatReportType = (reportType) => reportType === "daily-analysis" ? "Dail
 const AdminCommunications = () => {
   const navigate = useNavigate();
   const location = useLocation();
+  const searchParams = new URLSearchParams(location.search);
+  const webinarId = searchParams.get("webinarId") || "";
+  const webinarSegment = searchParams.get("segment") || "";
+  const webinarRequestedIds = searchParams.get("attendeeIds")?.split(",").filter(Boolean) || [];
   const isComposePage = location.pathname.endsWith("/communications/compose");
   const isChatsPage = location.pathname.endsWith("/communications/chats");
   const isMessagesPage = location.pathname.endsWith("/communications/messages");
@@ -63,6 +72,19 @@ const AdminCommunications = () => {
   const [initialComposerDraft, setInitialComposerDraft] = useState(null);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
+  const [webinarContacts, setWebinarContacts] = useState([]);
+  const [webinarContactsTotal, setWebinarContactsTotal] = useState(0);
+  const [webinarContactsPage, setWebinarContactsPage] = useState(1);
+  const [webinarContactsLoading, setWebinarContactsLoading] = useState(false);
+  const [webinarSelectedIds, setWebinarSelectedIds] = useState([]);
+  const [webinarTemplates, setWebinarTemplates] = useState([]);
+  const [webinarTemplateId, setWebinarTemplateId] = useState("");
+  const [webinarSubject, setWebinarSubject] = useState("");
+  const [webinarMessage, setWebinarMessage] = useState("");
+  const [webinarSending, setWebinarSending] = useState(false);
+  const [webinarIdempotencyKey, setWebinarIdempotencyKey] = useState("");
+  const [webinarError, setWebinarError] = useState("");
+  const [webinarNotice, setWebinarNotice] = useState("");
 
   const load = async () => {
     const [subscriptionData, businessesData, messageData, draftData] = await Promise.all([
@@ -83,7 +105,7 @@ const AdminCommunications = () => {
   useEffect(() => { load().catch((error) => alert(error.message || "Failed to load communications")); }, []);
 
   useEffect(() => {
-    if (!isComposePage || !businesses.length || contactRecipients) return;
+    if (!isComposePage || !businesses.length || contactRecipients || webinarId) return;
     setAllowRecipientSelection(true);
     setInitialComposerDraft(location.state?.draft || null);
     setContactRecipients(businesses.map((business) => ({
@@ -92,7 +114,32 @@ const AdminCommunications = () => {
       recipientName: business.ownerName || "",
       recipientEmail: business.ownerEmail || ""
     })));
-  }, [isComposePage, businesses, contactRecipients, location.state]);
+  }, [isComposePage, businesses, contactRecipients, location.state, webinarId]);
+
+  useEffect(() => {
+    if (!isComposePage || !webinarId || !webinarSegment) return undefined;
+    let active = true;
+    setWebinarContactsLoading(true);
+    setWebinarError("");
+    Promise.all([
+      getWebinarFollowUpContacts(webinarId, webinarSegment, webinarContactsPage, 25, webinarRequestedIds),
+      listWebinarFollowUpTemplates(),
+    ]).then(([contactsResponse, templatesResponse]) => {
+      if (!active) return;
+      const contacts = contactsResponse.attendees || [];
+      setWebinarContacts(contacts);
+      setWebinarContactsTotal(contactsResponse.total || 0);
+      setWebinarTemplates(templatesResponse.templates || []);
+      if (webinarRequestedIds.length) {
+        setWebinarSelectedIds(contacts.filter((item) => item.sendEligible).map((item) => item._id));
+      }
+    }).catch((loadError) => {
+      if (active) setWebinarError(loadError.message || "Could not load webinar contacts.");
+    }).finally(() => {
+      if (active) setWebinarContactsLoading(false);
+    });
+    return () => { active = false; };
+  }, [isComposePage, webinarId, webinarSegment, webinarContactsPage, location.search]);
 
   useEffect(() => {
     if (!isRecipientsPage || !location.state?.openForm) return;
@@ -487,6 +534,87 @@ const AdminCommunications = () => {
   const successfulDirectCount = messageDeliveries.filter((delivery) => delivery.status === "sent").length;
 
   if (isComposePage) {
+    if (webinarId && webinarSegment) {
+      const applicableTemplates = webinarTemplates.filter((item) => (
+        item.purpose === "promotional" && webinarSegment !== "paid"
+      ));
+      const changeWebinarTemplate = (templateId) => {
+        setWebinarTemplateId(templateId);
+        const template = applicableTemplates.find((item) => item._id === templateId);
+        if (template) {
+          setWebinarSubject(template.subject);
+          setWebinarMessage(template.messageTemplate);
+        }
+      };
+      const sendWebinarMessage = async (event) => {
+        event.preventDefault();
+        if (!webinarSelectedIds.length) return;
+        const requestKey = webinarIdempotencyKey || crypto.randomUUID();
+        setWebinarIdempotencyKey(requestKey);
+        setWebinarSending(true);
+        setWebinarError("");
+        setWebinarNotice("");
+        try {
+          const response = await sendManualWebinarFollowUp(webinarId, webinarSegment, {
+            attendeeIds: webinarSelectedIds,
+            subject: webinarSubject,
+            messageTemplate: webinarMessage,
+          }, requestKey);
+          setWebinarNotice(`${response.queued} message(s) queued. ${response.skipped?.length || 0} recipient(s) skipped after server-side eligibility checks.`);
+          setWebinarSelectedIds([]);
+          setWebinarIdempotencyKey("");
+        } catch (sendError) {
+          setWebinarError(sendError.message || "Could not queue webinar emails.");
+        } finally {
+          setWebinarSending(false);
+        }
+      };
+      const toggleWebinarRecipient = (attendee) => {
+        setWebinarSelectedIds((current) => current.includes(attendee._id)
+          ? current.filter((id) => id !== attendee._id)
+          : current.length < 50 ? [...current, attendee._id] : current);
+      };
+      return <section className="page-stack mx-auto max-w-5xl">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <button type="button" onClick={() => navigate("/admin/communications")} className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-700 hover:bg-slate-50">Back to Communications</button>
+          <span className="text-xs font-medium text-slate-500">Webinar audience · {webinarSegment.replace(/_/g, " ")}</span>
+        </div>
+        <form onSubmit={sendWebinarMessage} className="space-y-5 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+          <header><p className="text-xs font-bold uppercase tracking-[0.18em] text-emerald-700">Super Admin · Webinar follow-up</p><h1 className="mt-1 text-2xl font-black text-slate-900">Compose attendee email</h1><p className="mt-1 text-sm text-slate-600">Promotional emails can only be queued for attendees who consented and remain eligible. The server rechecks payment and suppression before delivery.</p></header>
+          {webinarError && <p role="alert" className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-800">{webinarError}</p>}
+          {webinarNotice && <p role="status" className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-900">{webinarNotice}</p>}
+          {webinarSegment === "paid" && <p role="alert" className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">Paid attendees are not eligible for this promotional composer. Use the operational paid-attendee sequence instead.</p>}
+          <section aria-label="Webinar recipient list" className="space-y-3 rounded-xl border border-slate-200 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="font-bold text-slate-900">Recipients ({webinarContactsTotal} registered in this segment)</h2><span className="text-xs text-slate-500">{webinarSelectedIds.length}/50 selected</span></div>
+            {webinarContactsLoading ? <p className="text-sm text-slate-500">Loading contacts…</p> : webinarContacts.length === 0 ? <p className="text-sm text-slate-600">No contacts found in this segment.</p> : <div className="space-y-2">{webinarContacts.map((attendee) => <label key={attendee._id} className="flex items-start gap-3 rounded-lg border border-slate-100 bg-slate-50 p-3 text-sm">
+              <input type="checkbox" checked={webinarSelectedIds.includes(attendee._id)} disabled={!attendee.sendEligible || (!webinarSelectedIds.includes(attendee._id) && webinarSelectedIds.length >= 50)} onChange={() => toggleWebinarRecipient(attendee)} />
+              <span className="min-w-0"><strong className="block text-slate-900">{attendee.fullName} · {attendee.email}</strong><span className="mt-1 block text-xs text-slate-600">{attendee.sendEligible ? "Eligible — consent and suppression checks passed" : attendee.eligibilityReason}</span></span>
+            </label>)}</div>}
+            <div className="flex items-center justify-between border-t border-slate-100 pt-3 text-xs">
+              <button type="button" disabled={webinarContactsPage <= 1 || webinarContactsLoading} onClick={() => setWebinarContactsPage((pageNumber) => pageNumber - 1)} className="rounded-lg border border-slate-300 px-3 py-1.5 font-bold disabled:opacity-40">Previous</button>
+              <span className="text-slate-500">Page {webinarContactsPage} of {Math.max(1, Math.ceil(webinarContactsTotal / 25))}</span>
+              <button type="button" disabled={webinarContactsPage * 25 >= webinarContactsTotal || webinarContactsLoading} onClick={() => setWebinarContactsPage((pageNumber) => pageNumber + 1)} className="rounded-lg border border-slate-300 px-3 py-1.5 font-bold disabled:opacity-40">Next</button>
+            </div>
+          </section>
+          <section className="space-y-3">
+            <label className="block text-sm font-semibold text-slate-700">Reusable template
+              <select value={webinarTemplateId} onChange={(event) => changeWebinarTemplate(event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 font-normal">
+                <option value="">Write a new message</option>
+                {applicableTemplates.map((template) => <option key={template._id} value={template._id}>{template.name}</option>)}
+              </select>
+            </label>
+            <label className="block text-sm font-semibold text-slate-700">Subject
+              <input required maxLength={200} value={webinarSubject} onChange={(event) => setWebinarSubject(event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5 font-normal" />
+            </label>
+            <label className="block text-sm font-semibold text-slate-700">Message
+              <textarea required maxLength={10000} rows={8} value={webinarMessage} onChange={(event) => setWebinarMessage(event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5 font-normal" />
+            </label>
+            <p className="text-xs leading-5 text-slate-500">Available variables: <code>{"{{attendeeName}}"}</code>, <code>{"{{webinarTitle}}"}</code>, <code>{"{{presenterName}}"}</code>, <code>{"{{shareLink}}"}</code>, <code>{"{{resumeLink}}"}</code>.</p>
+          </section>
+          <div className="flex justify-end border-t border-slate-200 pt-4"><button type="submit" disabled={webinarSending || webinarSegment === "paid" || !webinarSelectedIds.length || !webinarSubject.trim() || !webinarMessage.trim()} className="rounded-lg bg-emerald-700 px-5 py-2.5 text-sm font-bold text-white disabled:opacity-50">{webinarSending ? "Queuing…" : `Queue email to ${webinarSelectedIds.length} selected`}</button></div>
+        </form>
+      </section>;
+    }
     return <section className="page-stack mx-auto max-w-5xl">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <button type="button" onClick={() => navigate("/admin/communications")} className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-700 hover:bg-slate-50">Back to Communications</button>

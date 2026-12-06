@@ -12,6 +12,12 @@ const api = vi.hoisted(() => ({
   getWebinarFollowUps: vi.fn(),
   saveWebinarFollowUp: vi.fn(),
   sendWebinarFollowUpTest: vi.fn(),
+  getWebinarFollowUpContacts: vi.fn(),
+  getWebinarFollowUpReviewQueue: vi.fn(),
+  listWebinarFollowUpTemplates: vi.fn(),
+  approveWebinarFollowUpDeliveries: vi.fn(),
+  saveWebinarFollowUpTemplate: vi.fn(),
+  deleteWebinarFollowUpTemplate: vi.fn(),
   createWebinar: vi.fn(),
   updateWebinar: vi.fn(),
   deleteWebinar: vi.fn(),
@@ -47,6 +53,9 @@ describe("Super Admin webinars", () => {
       ],
     });
     api.saveWebinarFollowUp.mockResolvedValue({ sequence: { _id: "sequence-1" } });
+    api.getWebinarFollowUpContacts.mockResolvedValue({ attendees: [], total: 0 });
+    api.getWebinarFollowUpReviewQueue.mockResolvedValue({ deliveries: [], total: 0 });
+    api.listWebinarFollowUpTemplates.mockResolvedValue({ templates: [] });
   });
 
   it("shows webinar metrics and offers a create flow", async () => {
@@ -104,8 +113,12 @@ describe("Super Admin webinars", () => {
       "registered_not_started",
       expect.objectContaining({
         purpose: "promotional",
-        subject: "Continue your webinar",
-        messageTemplate: "Hello {{attendeeName}}",
+        steps: [{
+          stepId: "legacy",
+          delayMinutes: 60,
+          subject: "Continue your webinar",
+          messageTemplate: "Hello {{attendeeName}}",
+        }],
       })
     ));
   });

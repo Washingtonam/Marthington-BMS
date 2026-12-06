@@ -37,6 +37,8 @@ describe("public webinar room", () => {
         presenterRole: "Founder",
         sessionLabel: "On-Demand Training",
         videoUrl: "https://res.cloudinary.com/demo/video/upload/training.webm",
+        coverImageUrl: "https://res.cloudinary.com/demo/image/upload/cover.webp",
+        coverImageAlt: "Presenter welcoming webinar attendees",
         startMode: "immediate",
         jitDelaySeconds: 0,
         pinnedPrompts: [],
@@ -59,20 +61,27 @@ describe("public webinar room", () => {
       </MemoryRouter>
     );
 
+    const coverImage = await screen.findByAltText("Presenter welcoming webinar attendees");
+    fireEvent.error(coverImage);
+    expect(screen.queryByAltText("Presenter welcoming webinar attendees")).toBeNull();
+    expect(screen.getByText("Partner onboarding")).toBeTruthy();
+
     fireEvent.change(await screen.findByLabelText("Full name"), { target: { value: "Ada Okafor" } });
-    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "ada@example.com" } });
+    const emailInput = screen.getByLabelText("Email");
+    expect(emailInput.required).toBe(true);
+    fireEvent.change(emailInput, { target: { value: "ada@example.com" } });
     fireEvent.change(screen.getByLabelText("WhatsApp number"), { target: { value: "+2348000000000" } });
     const promotionalConsent = screen.getByRole("checkbox", { name: /promotional webinar follow-ups/i });
     expect(promotionalConsent.checked).toBe(false);
-    fireEvent.click(promotionalConsent);
     fireEvent.click(screen.getByRole("button", { name: "Register and continue" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Start webinar muted" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Start session" }));
 
     expect(await screen.findByLabelText("Partner onboarding video")).toBeTruthy();
     await waitFor(() => expect(HTMLMediaElement.prototype.play).toHaveBeenCalled());
+    expect(screen.getByLabelText("Mute audio")).toBeTruthy();
     expect(api.registerWebinarAttendee).toHaveBeenCalledWith(
       "partner-onboarding",
-      expect.objectContaining({ promotionalConsent: true })
+      expect.objectContaining({ promotionalConsent: false })
     );
     await waitFor(() => expect(api.recordWebinarActivity).toHaveBeenCalledWith(
       "partner-onboarding",
@@ -81,5 +90,139 @@ describe("public webinar room", () => {
       expect.objectContaining({ event: "session_started" })
     ));
     expect(JSON.parse(localStorage.getItem("marthington-webinar:partner-onboarding")).attendeeId).toBe("attendee-1");
+  });
+
+  it("uses a compact audio fallback when the browser blocks unmuted playback", async () => {
+    api.getPublicWebinar.mockResolvedValue({
+      webinar: {
+        _id: "webinar-1",
+        title: "Partner onboarding",
+        slug: "partner-onboarding",
+        presenterName: "Mr. Marso",
+        sessionLabel: "Guided session",
+        videoUrl: "https://res.cloudinary.com/demo/video/upload/training.webm",
+        startMode: "immediate",
+        pinnedPrompts: [],
+        offer: { enabled: false, actionType: "external_link" },
+      },
+    });
+    api.webinarHeartbeat.mockResolvedValue({ activeViewerCount: 1 });
+    api.recordWebinarActivity.mockResolvedValue({ recorded: true });
+    vi.spyOn(HTMLMediaElement.prototype, "play")
+      .mockRejectedValueOnce(new Error("NotAllowedError"))
+      .mockResolvedValue(undefined);
+    localStorage.setItem("marthington-webinar:partner-onboarding", JSON.stringify({
+      attendeeId: "attendee-1",
+      attendeeToken: "a-secure-attendee-token-that-is-long-enough",
+      fullName: "Ada Okafor",
+      startAt: new Date(Date.now() - 1000).toISOString(),
+      elapsedSeconds: 0,
+    }));
+
+    render(
+      <MemoryRouter initialEntries={["/live/partner-onboarding"]}>
+        <Routes><Route path="/live/:slug" element={<PublicWebinar />} /></Routes>
+      </MemoryRouter>
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: "Start session" }));
+    expect(await screen.findByText(/sound was blocked/i)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Unmute audio" })).toBeTruthy();
+    expect(screen.queryByLabelText("Volume")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Unmute audio" }));
+    await waitFor(() => expect(screen.queryByText(/sound was blocked/i)).toBeNull());
+  });
+
+  it("keeps payment status separate from transient network errors and allows retry", async () => {
+    api.getPublicWebinar.mockResolvedValue({
+      webinar: {
+        _id: "webinar-1",
+        title: "Partner onboarding",
+        slug: "partner-onboarding",
+        presenterName: "Mr. Marso",
+        sessionLabel: "Guided session",
+        videoUrl: "https://res.cloudinary.com/demo/video/upload/training.webm",
+        startMode: "immediate",
+        pinnedPrompts: [],
+        offer: {
+          enabled: true,
+          actionType: "paystack",
+          amountNgn: 2500,
+          revealAtSec: 0,
+        },
+      },
+    });
+    api.verifyWebinarAccess
+      .mockRejectedValueOnce(Object.assign(new TypeError("Failed to fetch"), { isNetworkError: true }))
+      .mockResolvedValueOnce({
+        status: "paid",
+        unlocked: true,
+        destinationUrl: "https://example.com/private-access",
+      });
+    localStorage.setItem("marthington-webinar:partner-onboarding", JSON.stringify({
+      attendeeId: "attendee-1",
+      attendeeToken: "a-secure-attendee-token-that-is-long-enough",
+      fullName: "Ada Okafor",
+      checkoutReference: "checkout-ref-1",
+      startAt: new Date(Date.now() - 1000).toISOString(),
+      elapsedSeconds: 0,
+    }));
+    vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
+
+    render(
+      <MemoryRouter initialEntries={["/live/partner-onboarding?reference=checkout-ref-1&attendeeId=attendee-1"]}>
+        <Routes><Route path="/live/:slug" element={<PublicWebinar />} /></Routes>
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText(/payment has not been marked as failed/i)).toBeTruthy();
+    expect(screen.queryByText("Failed to fetch")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Check payment again" }));
+    expect((await screen.findByRole("link", { name: "Open your access link" })).getAttribute("href"))
+      .toBe("https://example.com/private-access");
+    expect(api.verifyWebinarAccess).toHaveBeenCalledWith(
+      "partner-onboarding",
+      "attendee-1",
+      "a-secure-attendee-token-that-is-long-enough",
+      "checkout-ref-1"
+    );
+  });
+
+  it("offers a configured WhatsApp draft only after a confirmed unsuccessful checkout", async () => {
+    api.getPublicWebinar.mockResolvedValue({
+      webinar: {
+        _id: "webinar-1",
+        title: "Partner onboarding",
+        slug: "partner-onboarding",
+        presenterName: "Mr. Marso",
+        sessionLabel: "Guided session",
+        videoUrl: "https://res.cloudinary.com/demo/video/upload/training.webm",
+        supportWhatsapp: "2348000000000",
+        startMode: "immediate",
+        pinnedPrompts: [],
+        offer: { enabled: true, actionType: "paystack", amountNgn: 2500, revealAtSec: 0 },
+      },
+    });
+    api.verifyWebinarAccess.mockResolvedValue({ status: "failed", unlocked: false });
+    localStorage.setItem("marthington-webinar:partner-onboarding", JSON.stringify({
+      attendeeId: "attendee-1",
+      attendeeToken: "a-secure-attendee-token-that-is-long-enough",
+      fullName: "Ada Okafor",
+      checkoutReference: "checkout-ref-1",
+      startAt: new Date(Date.now() - 1000).toISOString(),
+      elapsedSeconds: 0,
+    }));
+
+    render(
+      <MemoryRouter initialEntries={["/live/partner-onboarding?reference=checkout-ref-1&attendeeId=attendee-1"]}>
+        <Routes><Route path="/live/:slug" element={<PublicWebinar />} /></Routes>
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText(/paystack confirmed that this checkout did not complete/i)).toBeTruthy();
+    const contactLink = screen.getByRole("link", { name: "Contact us on WhatsApp" });
+    expect(contactLink.getAttribute("href")).toContain("https://wa.me/2348000000000?text=");
+    expect(screen.queryByRole("link", { name: "Open your access link" })).toBeNull();
   });
 });

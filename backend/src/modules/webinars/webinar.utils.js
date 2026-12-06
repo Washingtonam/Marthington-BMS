@@ -34,6 +34,17 @@ export const isCloudinaryVideoUrl = (value) => {
   }
 };
 
+export const isCloudinaryImageUrl = (value) => {
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:"
+      && url.hostname === "res.cloudinary.com"
+      && /\/image\/upload\//.test(url.pathname);
+  } catch {
+    return false;
+  }
+};
+
 export const toPublicWebinar = (webinar) => {
   const record = typeof webinar?.toObject === "function" ? webinar.toObject() : { ...webinar };
   if (record.offer?.actionType === "paystack") {

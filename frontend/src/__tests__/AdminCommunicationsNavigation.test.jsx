@@ -5,6 +5,12 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import AdminCommunications from "../pages/AdminCommunications.jsx";
 import request from "../api/client.js";
 
+const webinarApi = vi.hoisted(() => ({
+  getWebinarFollowUpContacts: vi.fn(),
+  listWebinarFollowUpTemplates: vi.fn(),
+  sendManualWebinarFollowUp: vi.fn(),
+}));
+
 vi.mock("../api/client.js", () => ({
   default: vi.fn(async (path) => {
     if (path === "/admin/report-subscriptions") return { subscriptions: [] };
@@ -27,6 +33,7 @@ vi.mock("../api/client.js", () => ({
     return {};
   })
 }));
+vi.mock("../api/webinars.js", () => webinarApi);
 
 afterEach(() => {
   cleanup();
@@ -88,5 +95,44 @@ describe("Admin communications page navigation", () => {
     fireEvent.click(screen.getAllByRole("button", { name: /Add report recipient/ })[0]);
 
     expect(await screen.findByRole("heading", { name: "Add report recipient" })).toBeTruthy();
+  });
+
+  it("loads selected webinar leads without routing them through business communication APIs", async () => {
+    webinarApi.getWebinarFollowUpContacts.mockResolvedValue({
+      attendees: [{
+        _id: "attendee-1",
+        fullName: "Ada Okafor",
+        email: "ada@example.com",
+        sendEligible: true,
+        eligibilityReason: "",
+      }],
+      total: 1,
+    });
+    webinarApi.listWebinarFollowUpTemplates.mockResolvedValue({ templates: [] });
+    webinarApi.sendManualWebinarFollowUp.mockResolvedValue({ queued: 1, skipped: [] });
+    render(
+      <MemoryRouter initialEntries={["/admin/communications/compose?webinarId=webinar-1&segment=completed_unpaid&attendeeIds=attendee-1"]}>
+        <Routes><Route path="/admin/communications/compose" element={<AdminCommunications />} /></Routes>
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText("Ada Okafor · ada@example.com")).toBeTruthy();
+    expect(screen.getByRole("checkbox", { name: /ada@example.com/i }).checked).toBe(true);
+    fireEvent.change(screen.getByLabelText("Subject"), { target: { value: "Your next step" } });
+    fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Hello {{attendeeName}}" } });
+    fireEvent.click(screen.getByRole("button", { name: "Queue email to 1 selected" }));
+
+    await waitFor(() => expect(webinarApi.sendManualWebinarFollowUp).toHaveBeenCalledWith(
+      "webinar-1",
+      "completed_unpaid",
+      {
+        attendeeIds: ["attendee-1"],
+        subject: "Your next step",
+        messageTemplate: "Hello {{attendeeName}}",
+      },
+      expect.stringMatching(/^[a-zA-Z0-9._:-]{16,100}$/)
+    ));
+    expect(request).not.toHaveBeenCalledWith("/admin/communications/messages", expect.anything());
+    expect(await screen.findByText(/1 message\(s\) queued/i)).toBeTruthy();
   });
 });

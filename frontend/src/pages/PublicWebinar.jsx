@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { FiVolume2, FiVolumeX } from "react-icons/fi";
 import { useParams, useSearchParams } from "react-router-dom";
 import {
   getPublicWebinar,
@@ -47,14 +48,22 @@ export default function PublicWebinar() {
   const [unlockedUrl, setUnlockedUrl] = useState("");
   const [roomStarted, setRoomStarted] = useState(false);
   const [muted, setMuted] = useState(true);
+  const [audioBlocked, setAudioBlocked] = useState(false);
+  const [coverImageFailed, setCoverImageFailed] = useState(false);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [paying, setPaying] = useState(false);
   const [error, setError] = useState("");
   const [paymentNotice, setPaymentNotice] = useState("");
+  const [paymentState, setPaymentState] = useState({ status: "idle", message: "" });
+  const [paymentRetryCount, setPaymentRetryCount] = useState(0);
   const sessionKey = `marthington-webinar:${slug}`;
   const sessionStartAt = attendee?.startAt ? new Date(attendee.startAt).getTime() : 0;
   const offer = webinar?.offer;
+  const paymentReference = searchParams.get("reference")
+    || searchParams.get("trxref")
+    || attendee?.checkoutReference
+    || "";
 
   const reportActivity = async (event, playbackSec = 0) => {
     if (!attendee) return;
@@ -130,41 +139,82 @@ export default function PublicWebinar() {
   }, [attendee, roomStarted, slug, webinar]);
 
   useEffect(() => {
-    if (!attendee || !webinar || !offer?.enabled || offer.actionType !== "paystack") return undefined;
+    if (!attendee || !webinar || !offer?.enabled || offer.actionType !== "paystack" || !paymentReference) {
+      return undefined;
+    }
     let cancelled = false;
     let attempts = 0;
-    let reference = searchParams.get("reference") || searchParams.get("trxref") || "";
+    let timer;
+    let lastAttemptNetworkError = false;
+    const retryDelays = [1500, 3000, 6000, 10000, 15000];
+    const scheduleRetry = () => {
+      if (cancelled) return;
+      if (attempts >= retryDelays.length + 1) {
+        setPaymentState({
+          status: lastAttemptNetworkError ? "unavailable" : "processing",
+          message: lastAttemptNetworkError
+            ? "We can’t reach the payment service right now. Your payment status is not confirmed."
+            : "Your payment is still processing. Access will appear after Paystack confirmation.",
+          retryable: true,
+        });
+        return;
+      }
+      timer = window.setTimeout(verify, retryDelays[attempts - 1] || 1500);
+    };
     const verify = async () => {
+      attempts += 1;
+      if (!cancelled) setPaymentState({ status: "checking", message: "Checking your payment securely…" });
       try {
         const response = await verifyWebinarAccess(
           slug,
           attendee.attendeeId,
           attendee.attendeeToken,
-          reference
+          paymentReference
         );
-        reference = "";
-        if (!cancelled && response.unlocked) {
+        lastAttemptNetworkError = false;
+        if (cancelled) return;
+        if (response.status === "paid" || response.unlocked) {
           setUnlockedUrl(response.destinationUrl);
           setPaymentNotice("Payment confirmed. Your access is ready.");
+          setPaymentState({ status: "paid", message: "" });
+          return;
         }
+        if (response.status === "failed") {
+          setPaymentState({
+            status: "failed",
+            message: "Paystack confirmed that this checkout did not complete. You can try payment again or contact support.",
+          });
+          return;
+        }
+        setPaymentState({
+          status: "processing",
+          message: "Your payment is being confirmed. This page will check again shortly.",
+        });
       } catch (verifyError) {
-        if (!cancelled && verifyError.status !== 502) setError(verifyError.message);
+        if (cancelled) return;
+        if ([400, 401, 404].includes(verifyError.status)) {
+          setPaymentState({
+            status: "unavailable",
+            message: "We couldn’t verify this webinar session. Please return to the webinar or contact support.",
+            retryable: false,
+          });
+          return;
+        }
+        lastAttemptNetworkError = Boolean(verifyError.isNetworkError || !verifyError.status || verifyError.status >= 500);
+        setPaymentState({
+          status: "unavailable",
+          message: "We couldn’t reach the payment service to check your status. Your payment has not been marked as failed.",
+          retryable: true,
+        });
       }
-      attempts += 1;
+      scheduleRetry();
     };
     verify();
-    const timer = window.setInterval(() => {
-      if (attempts >= 20 || cancelled) {
-        window.clearInterval(timer);
-        return;
-      }
-      verify();
-    }, 3000);
     return () => {
       cancelled = true;
-      window.clearInterval(timer);
+      window.clearTimeout(timer);
     };
-  }, [attendee, offer, searchParams, slug]);
+  }, [attendee, offer, paymentReference, paymentRetryCount, slug]);
 
   const visiblePrompts = useMemo(
     () => (webinar?.pinnedPrompts || []).filter((prompt) => prompt.timestampSec <= currentTime),
@@ -202,14 +252,9 @@ export default function PublicWebinar() {
     }
   };
 
-  const startSession = () => {
-    setMuted(true);
-    setRoomStarted(true);
-    void reportActivity("session_started", currentTime);
-  };
-
   const startSessionWithAudio = () => {
     setMuted(false);
+    setAudioBlocked(false);
     setRoomStarted(true);
     void reportActivity("session_started", currentTime);
   };
@@ -222,9 +267,7 @@ export default function PublicWebinar() {
     video.play().catch(() => {
       if (!muted) {
         setMuted(true);
-        setError("Audio playback was blocked. The session started muted; use the audio control to try again.");
-      } else {
-        setError("Playback could not start. Tap play again and check your browser settings.");
+        setAudioBlocked(true);
       }
     });
     return undefined;
@@ -287,6 +330,7 @@ export default function PublicWebinar() {
     if (!video) return;
     const nextMuted = !muted;
     setMuted(nextMuted);
+    setAudioBlocked(false);
     video.muted = nextMuted;
   };
 
@@ -318,6 +362,9 @@ export default function PublicWebinar() {
     setError("");
     try {
       const response = await initializeWebinarPayment(slug, attendee.attendeeId, attendee.attendeeToken);
+      const sessionWithCheckout = { ...attendee, checkoutReference: response.reference };
+      localStorage.setItem(sessionKey, JSON.stringify(sessionWithCheckout));
+      setAttendee(sessionWithCheckout);
       window.location.assign(response.authorizationUrl);
     } catch (paymentError) {
       setPaying(false);
@@ -326,34 +373,62 @@ export default function PublicWebinar() {
   };
 
   if (loading) {
-    return <main className="min-h-screen bg-slate-950 p-8 text-slate-200">Loading session…</main>;
+    return     <main className="min-h-screen bg-slate-50 p-8 text-slate-700">Loading session…</main>;
   }
   if (!webinar) {
-    return <main className="flex min-h-screen items-center justify-center bg-slate-950 p-6 text-center text-slate-100"><div><h1 className="text-2xl font-bold">Webinar unavailable</h1><p className="mt-2 text-slate-400">{error || "This session may have ended or its link may be incorrect."}</p></div></main>;
+    return <main className="flex min-h-screen items-center justify-center bg-slate-50 p-6 text-center text-slate-900"><div><img src="/logo-icon.png" alt="Marthington" className="mx-auto mb-5 h-12 w-12 rounded-xl" /><h1 className="text-2xl font-bold">Webinar unavailable</h1><p className="mt-2 text-slate-600">{error || "This session may have ended or its link may be incorrect."}</p></div></main>;
   }
+  const supportWhatsapp = String(webinar.supportWhatsapp || "").replace(/\D/g, "");
+  const paymentHelpMessage = encodeURIComponent(
+    `Hi, I tried to pay for ${webinar.title}, but the payment did not complete. Could you help me?`
+  );
 
   return (
-    <main className="min-h-screen bg-[#070b14] px-4 py-8 text-slate-100 sm:px-6 lg:py-12">
+    <main className="min-h-screen bg-gradient-to-br from-slate-50 via-emerald-50/40 to-slate-100 px-4 py-8 text-slate-900 sm:px-6 lg:py-12">
       <div className="mx-auto max-w-7xl">
         <header className="mb-6 flex flex-wrap items-center justify-between gap-3">
-          <a href="/" className="text-sm font-bold tracking-wide text-emerald-300">MARTHINGTON</a>
-          <span className="rounded-full border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-300">{webinar.sessionLabel}</span>
+          <a href="/" aria-label="Marthington home" className="inline-flex items-center gap-3">
+            <img src="/logo-full.png" alt="Marthington" className="h-9 max-w-[190px] object-contain" />
+          </a>
+          <span className="rounded-full border border-emerald-200 bg-white/80 px-3 py-1.5 text-xs font-semibold text-emerald-900 shadow-sm">{webinar.sessionLabel}</span>
         </header>
+        {(paymentNotice || paymentState.status !== "idle") && (
+          <section
+            role={paymentState.status === "failed" ? "alert" : "status"}
+            className={`mb-5 rounded-2xl border px-4 py-4 shadow-sm ${
+              paymentState.status === "failed"
+                ? "border-rose-200 bg-rose-50 text-rose-950"
+                : paymentState.status === "paid"
+                  ? "border-emerald-200 bg-emerald-50 text-emerald-950"
+                  : "border-sky-200 bg-white text-slate-800"
+            }`}
+          >
+            {paymentNotice && <p className="font-semibold">{paymentNotice}</p>}
+            {paymentState.message && <p className="text-sm">{paymentState.message}</p>}
+            {unlockedUrl && <a href={unlockedUrl} target="_blank" rel="noreferrer" className="mt-3 inline-flex rounded-lg bg-emerald-700 px-4 py-2 text-sm font-bold text-white hover:bg-emerald-800">Open your access link</a>}
+            {paymentState.retryable && <button type="button" onClick={() => setPaymentRetryCount((count) => count + 1)} className="mt-2 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-800 hover:bg-slate-50">Check payment again</button>}
+            {paymentState.status === "failed" && supportWhatsapp && <a href={`https://wa.me/${supportWhatsapp}?text=${paymentHelpMessage}`} target="_blank" rel="noreferrer" className="ml-2 inline-flex rounded-lg border border-rose-300 bg-white px-3 py-1.5 text-xs font-bold text-rose-900 hover:bg-rose-100">Contact us on WhatsApp</a>}
+          </section>
+        )}
 
         {!attendee ? (
-          <section className="mx-auto grid max-w-5xl overflow-hidden rounded-3xl border border-slate-800 bg-slate-900 shadow-2xl md:grid-cols-[1.1fr_0.9fr]">
-            <div className="flex flex-col justify-center bg-gradient-to-br from-emerald-950 via-slate-900 to-indigo-950 p-8 sm:p-12">
-              <span className="w-fit rounded-full border border-emerald-700/70 bg-emerald-950/70 px-3 py-1 text-xs font-semibold text-emerald-200">{webinar.sessionLabel}</span>
-              <h1 className="mt-5 text-3xl font-bold leading-tight sm:text-4xl">{webinar.title}</h1>
-              <p className="mt-4 leading-7 text-slate-300">{webinar.presenterName}{webinar.presenterRole ? ` · ${webinar.presenterRole}` : ""}</p>
-              <p className="mt-8 max-w-lg text-sm leading-6 text-slate-400">Register to join this guided webinar replay. You can follow the presentation, view host notes, and send questions for the team to follow up on.</p>
+          <section className="mx-auto grid max-w-5xl overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-xl md:grid-cols-[1.1fr_0.9fr]">
+            <div className="relative flex min-h-[360px] flex-col justify-center overflow-hidden bg-gradient-to-br from-emerald-900 via-slate-900 to-indigo-950 p-8 text-white sm:p-12">
+              {webinar.coverImageUrl && !coverImageFailed && <img src={webinar.coverImageUrl} alt={webinar.coverImageAlt || ""} onError={() => setCoverImageFailed(true)} className="absolute inset-0 h-full w-full object-cover" />}
+              {webinar.coverImageUrl && !coverImageFailed && <div className="absolute inset-0 bg-slate-950/65" />}
+              <div className="relative z-10">
+                <span className="w-fit rounded-full border border-white/30 bg-slate-950/30 px-3 py-1 text-xs font-semibold text-emerald-100">{webinar.sessionLabel}</span>
+                <h1 className="mt-5 text-3xl font-bold leading-tight sm:text-4xl">{webinar.title}</h1>
+                <p className="mt-4 leading-7 text-slate-100">{webinar.presenterName}{webinar.presenterRole ? ` · ${webinar.presenterRole}` : ""}</p>
+                <p className="mt-8 max-w-lg text-sm leading-6 text-slate-200">Join the presentation, follow the host notes, and send questions for the team.</p>
+              </div>
             </div>
-            <form onSubmit={handleRegister} className="space-y-4 p-7 sm:p-10">
-              <div><h2 className="text-xl font-bold">Join the session</h2><p className="mt-1 text-sm text-slate-400">Your details are used to register you for this webinar.</p></div>
-              <label className="block text-sm font-medium text-slate-300">Full name<input required autoComplete="name" value={registration.fullName} onChange={(event) => setRegistration({ ...registration, fullName: event.target.value })} className="mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-3 text-white outline-none focus:border-emerald-500" /></label>
-              <label className="block text-sm font-medium text-slate-300">Email<input required type="email" autoComplete="email" value={registration.email} onChange={(event) => setRegistration({ ...registration, email: event.target.value })} className="mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-3 text-white outline-none focus:border-emerald-500" /></label>
-              <label className="block text-sm font-medium text-slate-300">WhatsApp number<input required type="tel" autoComplete="tel" value={registration.whatsapp} onChange={(event) => setRegistration({ ...registration, whatsapp: event.target.value })} className="mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-3 text-white outline-none focus:border-emerald-500" /></label>
-              <label className="flex items-start gap-2 text-xs leading-5 text-slate-400">
+            <form onSubmit={handleRegister} className="space-y-4 bg-white p-7 sm:p-10">
+              <div><h2 className="text-xl font-bold">Join the session</h2><p className="mt-1 text-sm text-slate-600">Your details are used to register you for this webinar.</p></div>
+              <label className="block text-sm font-medium text-slate-700">Full name<input required autoComplete="name" value={registration.fullName} onChange={(event) => setRegistration({ ...registration, fullName: event.target.value })} className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3 py-3 text-slate-900 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-100" /></label>
+              <label className="block text-sm font-medium text-slate-700">Email<input required type="email" autoComplete="email" value={registration.email} onChange={(event) => setRegistration({ ...registration, email: event.target.value })} className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3 py-3 text-slate-900 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-100" /></label>
+              <label className="block text-sm font-medium text-slate-700">WhatsApp number<input required type="tel" autoComplete="tel" value={registration.whatsapp} onChange={(event) => setRegistration({ ...registration, whatsapp: event.target.value })} className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3 py-3 text-slate-900 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-100" /></label>
+              <label className="flex items-start gap-2 text-xs leading-5 text-slate-600">
                 <input
                   type="checkbox"
                   checked={registration.promotionalConsent}
@@ -363,28 +438,30 @@ export default function PublicWebinar() {
                 <span>Yes, email me promotional webinar follow-ups and relevant offers. This is optional; you can unsubscribe at any time.</span>
               </label>
               {error && <p role="alert" className="rounded-lg bg-rose-950 px-3 py-2 text-sm text-rose-200">{error}</p>}
-              <button type="submit" disabled={submitting} className="w-full rounded-xl bg-emerald-500 px-4 py-3 font-bold text-emerald-950 transition hover:bg-emerald-400 disabled:opacity-60">{submitting ? "Registering…" : "Register and continue"}</button>
-              <p className="text-center text-xs text-slate-500">This is an automated webinar session, not a live broadcast.</p>
+              <button type="submit" disabled={submitting} className="w-full rounded-xl bg-emerald-700 px-4 py-3 font-bold text-white transition hover:bg-emerald-800 disabled:opacity-60">{submitting ? "Registering…" : "Register and continue"}</button>
+              <details className="rounded-lg border border-slate-200 px-3 py-2 text-xs text-slate-600">
+                <summary className="cursor-pointer font-semibold">About this session</summary>
+                <p className="mt-2 leading-5">This is a guided webinar presentation with timed notes and a host follow-up option. The session format is not a real-time broadcast.</p>
+              </details>
             </form>
           </section>
         ) : remainingSeconds > 0 && !roomStarted ? (
-          <section className="mx-auto max-w-3xl rounded-3xl border border-slate-800 bg-slate-900 px-6 py-14 text-center shadow-xl sm:px-12">
-            <span className="rounded-full bg-emerald-950 px-3 py-1 text-xs font-bold uppercase tracking-wider text-emerald-300">Registration confirmed</span>
+          <section className="mx-auto max-w-3xl rounded-3xl border border-slate-200 bg-white px-6 py-14 text-center shadow-xl sm:px-12">
+            <span className="rounded-full bg-emerald-50 px-3 py-1 text-xs font-bold uppercase tracking-wider text-emerald-800">Registration confirmed</span>
             <h1 className="mt-5 text-3xl font-bold">{webinar.title}</h1>
-            <p className="mt-3 text-slate-400">{webinar.presenterName} · {webinar.sessionLabel}</p>
+            <p className="mt-3 text-slate-600">{webinar.presenterName} · {webinar.sessionLabel}</p>
             <p className="mt-10 text-sm font-semibold uppercase tracking-widest text-slate-500">Your session begins in</p>
-            <p aria-live="polite" className="mt-2 font-mono text-6xl font-bold tabular-nums text-emerald-300">{formatClock(remainingSeconds)}</p>
-            <p className="mt-5 text-sm text-slate-400">Keep this page open. You’ll be able to start playback when the countdown ends.</p>
+            <p aria-live="polite" className="mt-2 font-mono text-6xl font-bold tabular-nums text-emerald-700">{formatClock(remainingSeconds)}</p>
+            <p className="mt-5 text-sm text-slate-600">Keep this page open. You’ll be able to start playback when the countdown ends.</p>
           </section>
         ) : !roomStarted ? (
-          <section className="mx-auto max-w-3xl rounded-3xl border border-slate-800 bg-slate-900 px-6 py-14 text-center shadow-xl sm:px-12">
-            <span className="rounded-full bg-emerald-950 px-3 py-1 text-xs font-bold uppercase tracking-wider text-emerald-300">Ready when you are</span>
+          <section className="mx-auto max-w-3xl rounded-3xl border border-slate-200 bg-white px-6 py-14 text-center shadow-xl sm:px-12">
+            <span className="rounded-full bg-emerald-50 px-3 py-1 text-xs font-bold uppercase tracking-wider text-emerald-800">Ready when you are</span>
             <h1 className="mt-5 text-3xl font-bold">{webinar.title}</h1>
-            <p className="mt-3 text-slate-400">{webinar.presenterName} · {webinar.sessionLabel}</p>
-            <p className="mt-7 text-sm text-slate-400">Press play to start the guided session. Playback begins muted so you can enable audio when ready.</p>
+            <p className="mt-3 text-slate-600">{webinar.presenterName} · {webinar.sessionLabel}</p>
+            <p className="mt-7 text-sm text-slate-600">Press start when you’re ready. Audio will play if your browser permits it.</p>
             <div className="mt-6 flex flex-wrap justify-center gap-3">
-              <button type="button" onClick={startSession} className="rounded-xl bg-emerald-500 px-7 py-3 font-bold text-emerald-950 hover:bg-emerald-400">Start webinar muted</button>
-              <button type="button" onClick={toggleMute} className="rounded-xl border border-slate-600 px-7 py-3 font-bold text-slate-100 hover:bg-slate-800">Click to unmute audio</button>
+              <button type="button" onClick={startSessionWithAudio} className="rounded-xl bg-emerald-700 px-7 py-3 font-bold text-white hover:bg-emerald-800">Start session</button>
             </div>
           </section>
         ) : (
@@ -393,8 +470,8 @@ export default function PublicWebinar() {
               <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
                 <h1 className="text-xl font-bold sm:text-2xl">{webinar.title}</h1>
                 <div className="flex items-center gap-2">
-                  <span className="inline-flex items-center gap-2 rounded-full bg-rose-950/70 px-3 py-1.5 text-xs font-bold text-rose-200"><span className="h-2 w-2 animate-pulse rounded-full bg-rose-500" />IN SESSION</span>
-                  <span className="rounded-full border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-slate-300">{activeViewerCount} watching</span>
+                  <span className="inline-flex items-center gap-2 rounded-full bg-emerald-100 px-3 py-1.5 text-xs font-bold text-emerald-900"><span className="h-2 w-2 rounded-full bg-emerald-600" />SESSION IN PROGRESS</span>
+                  <span className="rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-600">{activeViewerCount} here now</span>
                 </div>
               </div>
               <div className="relative overflow-hidden rounded-2xl border border-slate-800 bg-black shadow-xl">
@@ -413,34 +490,35 @@ export default function PublicWebinar() {
                   className="aspect-video w-full object-contain"
                   aria-label={`${webinar.title} video`}
                 />
-                <div className="absolute bottom-4 left-4 flex items-center gap-3 rounded-xl border border-white/10 bg-slate-950/85 px-3 py-2 backdrop-blur">
-                  <button type="button" onClick={toggleMute} aria-label={muted ? "Unmute audio" : "Mute audio"} className="text-sm font-semibold text-white">{muted ? "Unmute audio" : "Mute audio"}</button>
-                  <input aria-label="Volume" type="range" min="0" max="1" step="0.05" defaultValue="0.8" onChange={(event) => { if (videoRef.current) videoRef.current.volume = Number(event.target.value); }} className="w-20 accent-emerald-400" />
+                <div className="absolute bottom-3 left-3 flex items-center gap-2">
+                  <button type="button" onClick={toggleMute} aria-label={muted ? "Unmute audio" : "Mute audio"} title={muted ? "Unmute audio" : "Mute audio"} className="grid h-9 w-9 place-items-center rounded-full border border-white/20 bg-slate-950/85 text-white shadow backdrop-blur">
+                    {muted ? <FiVolumeX aria-hidden="true" /> : <FiVolume2 aria-hidden="true" />}
+                  </button>
+                  {audioBlocked && <span role="status" className="rounded-lg bg-slate-950/85 px-2.5 py-1.5 text-xs text-white">Sound was blocked. Tap the speaker to retry.</span>}
                 </div>
                 <span className="absolute right-4 top-4 rounded-lg bg-black/70 px-2.5 py-1 font-mono text-xs text-white">{formatClock(currentTime)}</span>
               </div>
-              {offerVisible && offer && <div className="mt-4 rounded-2xl border border-emerald-500/40 bg-gradient-to-r from-emerald-950 to-slate-900 p-5 shadow-lg shadow-emerald-950/30">
-                <p className="text-xs font-bold uppercase tracking-wider text-emerald-300">Next step</p>
+              {offerVisible && offer && <div className="mt-4 rounded-2xl border border-emerald-200 bg-gradient-to-r from-emerald-50 to-white p-5 shadow-sm">
+                <p className="text-xs font-bold uppercase tracking-wider text-emerald-800">Next step</p>
                 <h2 className="mt-2 text-xl font-bold">{offer.headline || "Continue after the session"}</h2>
-                {offer.description && <p className="mt-2 text-sm leading-6 text-slate-300">{offer.description}</p>}
+                {offer.description && <p className="mt-2 text-sm leading-6 text-slate-600">{offer.description}</p>}
                 <OfferActionButton offer={offer} paying={paying} unlockedUrl={unlockedUrl} onClick={handleOffer} />
               </div>}
-              {paymentNotice && <p role="status" className="mt-3 rounded-xl bg-emerald-950 px-4 py-3 text-sm text-emerald-200">{paymentNotice}</p>}
               {error && <p role="alert" className="mt-3 rounded-xl bg-rose-950 px-4 py-3 text-sm text-rose-200">{error}</p>}
             </section>
 
-            <aside className="flex min-h-[480px] flex-col overflow-hidden rounded-2xl border border-slate-800 bg-slate-900">
-              <header className="border-b border-slate-800 px-4 py-4"><h2 className="font-bold">Session notes & Q&A</h2><p className="mt-1 text-xs text-slate-400">Timed host notes and your messages.</p></header>
-              {offerVisible && offer && <div className="border-b border-emerald-900 bg-emerald-950/60 p-4"><p className="text-xs font-bold uppercase text-emerald-300">Offer available</p><p className="mt-1 text-sm font-semibold">{offer.headline || "Continue after the session"}</p><OfferActionButton offer={offer} paying={paying} unlockedUrl={unlockedUrl} onClick={handleOffer} compact /></div>}
+            <aside className="flex min-h-[480px] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+              <header className="border-b border-slate-200 px-4 py-4"><h2 className="font-bold text-slate-900">Session notes & Q&A</h2><p className="mt-1 text-xs text-slate-600">Timed host notes and your messages.</p></header>
+              {offerVisible && offer && <div className="border-b border-emerald-100 bg-emerald-50 p-4"><p className="text-xs font-bold uppercase text-emerald-800">Offer available</p><p className="mt-1 text-sm font-semibold text-slate-900">{offer.headline || "Continue after the session"}</p><OfferActionButton offer={offer} paying={paying} unlockedUrl={unlockedUrl} onClick={handleOffer} compact /></div>}
               <div className="flex-1 space-y-3 overflow-y-auto p-4">
-                {visiblePrompts.map((prompt, index) => <article key={`${prompt.timestampSec}-${index}`} className="rounded-xl border border-indigo-900/80 bg-indigo-950/50 p-3"><div className="flex items-center justify-between gap-2"><span className="rounded-full bg-indigo-900 px-2 py-1 text-[10px] font-bold uppercase text-indigo-200">{prompt.label || "Host Note"}</span><span className="font-mono text-[11px] text-slate-400">{formatClock(prompt.timestampSec)}</span></div><p className="mt-2 text-sm leading-6 text-slate-200">{prompt.message}</p></article>)}
-                {messages.map((message, index) => <article key={`${message.createdAt}-${index}`} className="rounded-xl border border-slate-700 bg-slate-800/80 p-3"><div className="flex justify-between text-[11px] text-slate-400"><span>{attendee.fullName || "You"}</span><span>{formatClock(message.timestampSec)}</span></div><p className="mt-1 text-sm text-slate-200">{message.text}</p></article>)}
+                {visiblePrompts.map((prompt, index) => <article key={`${prompt.timestampSec}-${index}`} className="rounded-xl border border-indigo-100 bg-indigo-50 p-3"><div className="flex items-center justify-between gap-2"><span className="rounded-full bg-indigo-100 px-2 py-1 text-[10px] font-bold uppercase text-indigo-800">{prompt.label || "Host Note"}</span><span className="font-mono text-[11px] text-slate-500">{formatClock(prompt.timestampSec)}</span></div><p className="mt-2 text-sm leading-6 text-slate-800">{prompt.message}</p></article>)}
+                {messages.map((message, index) => <article key={`${message.createdAt}-${index}`} className="rounded-xl border border-slate-200 bg-slate-50 p-3"><div className="flex justify-between text-[11px] text-slate-500"><span>{attendee.fullName || "You"}</span><span>{formatClock(message.timestampSec)}</span></div><p className="mt-1 text-sm text-slate-800">{message.text}</p></article>)}
                 {visiblePrompts.length === 0 && messages.length === 0 && <p className="py-8 text-center text-sm text-slate-500">Host notes will appear here as the session progresses.</p>}
               </div>
               <form onSubmit={sendQuestion} className="border-t border-slate-800 p-3">
                 <label htmlFor="webinar-question" className="sr-only">Ask a question</label>
-                <textarea id="webinar-question" value={question} onChange={(event) => setQuestion(event.target.value)} maxLength={1000} rows={2} placeholder="Ask a question for the host…" className="w-full resize-none rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white outline-none focus:border-emerald-500" />
-                <button type="submit" disabled={!question.trim()} className="mt-2 w-full rounded-lg bg-slate-100 px-3 py-2 text-sm font-bold text-slate-900 hover:bg-white disabled:opacity-50">Send question</button>
+                <textarea id="webinar-question" value={question} onChange={(event) => setQuestion(event.target.value)} maxLength={1000} rows={2} placeholder="Ask a question for the host…" className="w-full resize-none rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-emerald-600" />
+                <button type="submit" disabled={!question.trim()} className="mt-2 w-full rounded-lg bg-slate-900 px-3 py-2 text-sm font-bold text-white hover:bg-slate-800 disabled:opacity-50">Send question</button>
               </form>
             </aside>
           </div>

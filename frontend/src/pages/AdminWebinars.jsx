@@ -1,15 +1,23 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { FiCopy, FiEdit2, FiExternalLink, FiMail, FiPlus, FiTrash2, FiUsers, FiVideo, FiX } from "react-icons/fi";
+import { useNavigate } from "react-router-dom";
+import { FiCopy, FiEdit2, FiExternalLink, FiMail, FiPlus, FiSend, FiTrash2, FiUsers, FiVideo, FiX } from "react-icons/fi";
 import WebinarStudio from "../components/WebinarStudio.jsx";
 import {
   createWebinar,
   deleteWebinar,
+  approveWebinarFollowUpDeliveries,
+  deleteWebinarFollowUpTemplate,
   getWebinarFollowUps,
+  getWebinarFollowUpContacts,
+  getWebinarFollowUpReviewQueue,
+  listWebinarFollowUpTemplates,
   listWebinarAttendees,
   listWebinars,
   saveWebinarFollowUp,
+  saveWebinarFollowUpTemplate,
   sendWebinarFollowUpTest,
   updateWebinar,
+  uploadWebinarCover,
   uploadWebinarVideo,
 } from "../api/webinars.js";
 
@@ -19,6 +27,9 @@ const blankWebinar = () => ({
   presenterName: "Mr. Marso",
   presenterRole: "Founder, Marthington",
   sessionLabel: "Scheduled Briefing",
+  coverImageUrl: "",
+  coverImageAlt: "",
+  supportWhatsapp: "",
   startMode: "just_in_time",
   jitDelaySeconds: 60,
   videoUrl: "",
@@ -60,16 +71,19 @@ const formatError = (error) => error?.message || "Something went wrong. Please t
 const emptyFollowUp = (segment) => ({
   enabled: false,
   purpose: segment === "paid" ? "operational" : "promotional",
-  delayMinutes: 60,
-  subject: "",
-  messageTemplate: "",
+  deliveryMode: "automatic",
+  steps: [{ stepId: "step-1", delayMinutes: 60, subject: "", messageTemplate: "" }],
 });
 const followUpFormFrom = (item) => item ? ({
   enabled: item.sequence.enabled,
   purpose: item.sequence.purpose,
-  delayMinutes: item.sequence.delayMinutes,
-  subject: item.sequence.subject,
-  messageTemplate: item.sequence.messageTemplate,
+  deliveryMode: item.sequence.deliveryMode || "automatic",
+  steps: (item.sequence.steps?.length ? item.sequence.steps : [{
+    stepId: "legacy",
+    delayMinutes: item.sequence.delayMinutes,
+    subject: item.sequence.subject,
+    messageTemplate: item.sequence.messageTemplate,
+  }]).map((step) => ({ ...step })),
 }) : emptyFollowUp("registered_not_started");
 
 const previewTemplate = (template, webinar) => String(template || "")
@@ -79,6 +93,7 @@ const previewTemplate = (template, webinar) => String(template || "")
   .replace(/\{\{\s*(shareLink|resumeLink)\s*\}\}/gi, `${window.location.origin}/#/live/${webinar?.slug || "webinar"}`);
 
 export default function AdminWebinars() {
+  const navigate = useNavigate();
   const [webinars, setWebinars] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -89,6 +104,7 @@ export default function AdminWebinars() {
   const [form, setForm] = useState(blankWebinar);
   const [slugEdited, setSlugEdited] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [coverUploading, setCoverUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [saving, setSaving] = useState(false);
   const [attendeeWebinar, setAttendeeWebinar] = useState(null);
@@ -105,6 +121,18 @@ export default function AdminWebinars() {
   const [followUpTestSending, setFollowUpTestSending] = useState(false);
   const [followUpError, setFollowUpError] = useState("");
   const [followUpNotice, setFollowUpNotice] = useState("");
+  const [followUpContacts, setFollowUpContacts] = useState([]);
+  const [followUpContactsPage, setFollowUpContactsPage] = useState(1);
+  const [followUpContactsTotal, setFollowUpContactsTotal] = useState(0);
+  const [followUpContactsLoading, setFollowUpContactsLoading] = useState(false);
+  const [selectedFollowUpContactIds, setSelectedFollowUpContactIds] = useState([]);
+  const [followUpReviewQueue, setFollowUpReviewQueue] = useState([]);
+  const [followUpReviewLoading, setFollowUpReviewLoading] = useState(false);
+  const [selectedReviewIds, setSelectedReviewIds] = useState([]);
+  const [followUpTemplates, setFollowUpTemplates] = useState([]);
+  const [selectedTemplateId, setSelectedTemplateId] = useState("");
+  const [templateName, setTemplateName] = useState("");
+  const [activeTemplateStep, setActiveTemplateStep] = useState(0);
 
   const reload = async () => {
     setLoading(true);
@@ -183,6 +211,25 @@ export default function AdminWebinars() {
     }
   };
 
+  const handleCoverUpload = async (file) => {
+    if (!file) return;
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+      setError("Choose a JPG, PNG, or WebP cover image.");
+      return;
+    }
+    setCoverUploading(true);
+    setError("");
+    try {
+      const uploaded = await uploadWebinarCover(file);
+      setForm((current) => ({ ...current, coverImageUrl: uploaded.imageUrl }));
+      setNotice("Cover image uploaded.");
+    } catch (uploadError) {
+      setError(formatError(uploadError));
+    } finally {
+      setCoverUploading(false);
+    }
+  };
+
   const addPrompt = () => setForm((current) => ({
     ...current,
     pinnedPrompts: [...current.pinnedPrompts, { timestampSec: 0, label: "Host Note", message: "" }],
@@ -230,6 +277,7 @@ export default function AdminWebinars() {
     setFollowUpSegment("registered_not_started");
     setFollowUpOverview(null);
     setFollowUpForm(emptyFollowUp("registered_not_started"));
+    setSelectedFollowUpContactIds([]);
     setFollowUpError("");
     setFollowUpNotice("");
   };
@@ -254,6 +302,33 @@ export default function AdminWebinars() {
     if (followUpWebinar) refreshFollowUps();
   }, [followUpWebinar]);
 
+  useEffect(() => {
+    if (!followUpWebinar) return undefined;
+    let active = true;
+    setFollowUpContactsLoading(true);
+    setFollowUpReviewLoading(true);
+    Promise.all([
+      getWebinarFollowUpContacts(followUpWebinar._id, followUpSegment, followUpContactsPage, 25),
+      getWebinarFollowUpReviewQueue(followUpWebinar._id, followUpSegment, 1, 25),
+      listWebinarFollowUpTemplates(),
+    ]).then(([contactsResponse, reviewResponse, templateResponse]) => {
+      if (!active) return;
+      setFollowUpContacts(contactsResponse.attendees || []);
+      setFollowUpContactsTotal(contactsResponse.total || 0);
+      setFollowUpReviewQueue(reviewResponse.deliveries || []);
+      setSelectedReviewIds([]);
+      setFollowUpTemplates(templateResponse.templates || []);
+    }).catch((loadError) => {
+      if (active) setFollowUpError(formatError(loadError));
+    }).finally(() => {
+      if (active) {
+        setFollowUpContactsLoading(false);
+        setFollowUpReviewLoading(false);
+      }
+    });
+    return () => { active = false; };
+  }, [followUpWebinar, followUpSegment, followUpContactsPage]);
+
   const saveFollowUp = async (event) => {
     event.preventDefault();
     if (!followUpWebinar) return;
@@ -264,7 +339,10 @@ export default function AdminWebinars() {
       await saveWebinarFollowUp(followUpWebinar._id, followUpSegment, {
         ...followUpForm,
         purpose: followUpSegment === "paid" ? "operational" : "promotional",
-        delayMinutes: Number(followUpForm.delayMinutes),
+        steps: followUpForm.steps.map((step) => ({
+          ...step,
+          delayMinutes: Number(step.delayMinutes),
+        })),
       });
       setFollowUpNotice("Follow-up sequence saved.");
       await refreshFollowUps();
@@ -281,13 +359,109 @@ export default function AdminWebinars() {
     setFollowUpError("");
     setFollowUpNotice("");
     try {
-      await sendWebinarFollowUpTest(followUpWebinar._id, followUpSegment, followUpTestEmail.trim());
+      await sendWebinarFollowUpTest(
+        followUpWebinar._id,
+        followUpSegment,
+        followUpTestEmail.trim(),
+        followUpForm.steps[activeTemplateStep]?.stepId
+      );
       setFollowUpNotice("Test email sent.");
     } catch (testError) {
       setFollowUpError(formatError(testError));
     } finally {
       setFollowUpTestSending(false);
     }
+  };
+
+  const updateFollowUpStep = (index, key, value) => {
+    setFollowUpForm((current) => ({
+      ...current,
+      steps: current.steps.map((step, stepIndex) => (
+        stepIndex === index ? { ...step, [key]: value } : step
+      )),
+    }));
+  };
+
+  const addFollowUpStep = () => setFollowUpForm((current) => ({
+    ...current,
+    steps: [...current.steps, {
+      stepId: `step-${Date.now()}`,
+      delayMinutes: 1440,
+      subject: "",
+      messageTemplate: "",
+    }],
+  }));
+
+  const applyTemplateToStep = () => {
+    const template = followUpTemplates.find((item) => item._id === selectedTemplateId);
+    if (!template || !followUpForm.steps[activeTemplateStep]) return;
+    updateFollowUpStep(activeTemplateStep, "subject", template.subject);
+    updateFollowUpStep(activeTemplateStep, "messageTemplate", template.messageTemplate);
+  };
+
+  const persistCurrentTemplate = async () => {
+    const step = followUpForm.steps[activeTemplateStep];
+    if (!step || !templateName.trim()) return;
+    setFollowUpError("");
+    try {
+      const response = await saveWebinarFollowUpTemplate({
+        name: templateName.trim(),
+        purpose: followUpSegment === "paid" ? "operational" : "promotional",
+        subject: step.subject,
+        messageTemplate: step.messageTemplate,
+      }, selectedTemplateId);
+      setFollowUpTemplates((current) => [
+        response.template,
+        ...current.filter((item) => item._id !== response.template._id),
+      ]);
+      setSelectedTemplateId(response.template._id);
+      setFollowUpNotice("Reusable email template saved.");
+    } catch (templateError) {
+      setFollowUpError(formatError(templateError));
+    }
+  };
+
+  const removeSelectedTemplate = async () => {
+    if (!selectedTemplateId) return;
+    try {
+      await deleteWebinarFollowUpTemplate(selectedTemplateId);
+      setFollowUpTemplates((current) => current.filter((item) => item._id !== selectedTemplateId));
+      setSelectedTemplateId("");
+    } catch (templateError) {
+      setFollowUpError(formatError(templateError));
+    }
+  };
+
+  const approveSelectedFollowUps = async () => {
+    if (!followUpWebinar || !selectedReviewIds.length) return;
+    setFollowUpSaving(true);
+    try {
+      const result = await approveWebinarFollowUpDeliveries(
+        followUpWebinar._id,
+        followUpSegment,
+        selectedReviewIds
+      );
+      setFollowUpNotice(`${result.approved} email(s) approved for sending; ${result.skipped} skipped after fresh eligibility checks.`);
+      await refreshFollowUps();
+      const reviewResponse = await getWebinarFollowUpReviewQueue(followUpWebinar._id, followUpSegment, 1, 25);
+      setFollowUpReviewQueue(reviewResponse.deliveries || []);
+      setSelectedReviewIds([]);
+    } catch (approvalError) {
+      setFollowUpError(formatError(approvalError));
+    } finally {
+      setFollowUpSaving(false);
+    }
+  };
+
+  const openWebinarCommunications = () => {
+    if (!followUpWebinar) return;
+    const params = new URLSearchParams({
+      webinarId: followUpWebinar._id,
+      segment: followUpSegment,
+    });
+    if (selectedFollowUpContactIds.length) params.set("attendeeIds", selectedFollowUpContactIds.join(","));
+    setFollowUpWebinar(null);
+    navigate(`/admin/communications/compose?${params.toString()}`);
   };
 
   useEffect(() => {
@@ -429,6 +603,23 @@ export default function AdminWebinars() {
               <label className="space-y-1 text-sm font-semibold text-slate-700">Session label
                 <input value={form.sessionLabel} onChange={(event) => updateForm("sessionLabel", event.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2.5 font-normal" />
               </label>
+              <label className="space-y-1 text-sm font-semibold text-slate-700">Support WhatsApp number
+                <input type="tel" inputMode="tel" placeholder="+2348012345678" value={form.supportWhatsapp} onChange={(event) => updateForm("supportWhatsapp", event.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2.5 font-normal" />
+              </label>
+              <div className="space-y-2 md:col-span-2">
+                <label className="block text-sm font-semibold text-slate-700" htmlFor="webinar-cover">Optional room cover image</label>
+                <input id="webinar-cover" type="file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" disabled={coverUploading} onChange={(event) => handleCoverUpload(event.target.files?.[0])} className="block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm file:mr-3 file:rounded-md file:border-0 file:bg-emerald-50 file:px-3 file:py-2 file:font-semibold file:text-emerald-800" />
+                {form.coverImageUrl && <div className="flex items-start gap-3 rounded-xl border border-slate-200 p-3">
+                  <img src={form.coverImageUrl} alt={form.coverImageAlt || "Webinar cover preview"} className="h-20 w-32 rounded-lg bg-slate-100 object-cover" />
+                  <div className="flex-1 space-y-2">
+                    <label className="block text-xs font-semibold text-slate-600">Image description (alt text)
+                      <input required maxLength={240} value={form.coverImageAlt} onChange={(event) => updateForm("coverImageAlt", event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal" />
+                    </label>
+                    <button type="button" onClick={() => setForm((current) => ({ ...current, coverImageUrl: "", coverImageAlt: "" }))} className="text-xs font-bold text-rose-700">Remove cover image</button>
+                  </div>
+                </div>}
+                {coverUploading && <p role="status" className="text-xs text-slate-500">Uploading cover image…</p>}
+              </div>
               <label className="space-y-1 text-sm font-semibold text-slate-700">Session starts
                 <select value={form.startMode} onChange={(event) => updateForm("startMode", event.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 font-normal">
                   <option value="just_in_time">Just in time</option><option value="immediate">Immediate</option>
@@ -473,7 +664,7 @@ export default function AdminWebinars() {
               <label className="flex items-center gap-2 text-sm font-semibold text-slate-700 md:col-span-2"><input type="checkbox" checked={form.isActive} onChange={(event) => updateForm("isActive", event.target.checked)} />Publish webinar for public registration</label>
             </div>
             {error && <p role="alert" className="mx-5 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-800">{error}</p>}
-            <div className="flex justify-end gap-3 border-t border-slate-200 px-5 py-4"><button type="button" onClick={() => setEditorOpen(false)} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold">Cancel</button><button type="submit" disabled={saving || uploading || !form.videoUrl} className="rounded-lg bg-emerald-700 px-5 py-2 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-50">{saving ? "Saving…" : editingId ? "Save changes" : "Create webinar"}</button></div>
+            <div className="flex justify-end gap-3 border-t border-slate-200 px-5 py-4"><button type="button" onClick={() => setEditorOpen(false)} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold">Cancel</button><button type="submit" disabled={saving || uploading || coverUploading || !form.videoUrl} className="rounded-lg bg-emerald-700 px-5 py-2 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-50">{saving ? "Saving…" : editingId ? "Save changes" : "Create webinar"}</button></div>
           </form>
         </div>
       )}
@@ -522,6 +713,9 @@ export default function AdminWebinars() {
                       onClick={() => {
                         setFollowUpSegment(item.segment);
                         setFollowUpForm(followUpFormFrom(item));
+                        setFollowUpContactsPage(1);
+                        setSelectedFollowUpContactIds([]);
+                        setActiveTemplateStep(0);
                         setFollowUpError("");
                         setFollowUpNotice("");
                       }}
@@ -529,7 +723,7 @@ export default function AdminWebinars() {
                       className={`w-full rounded-xl border p-3 text-left ${followUpSegment === item.segment ? "border-emerald-600 bg-emerald-50" : "border-slate-200 hover:bg-slate-50"}`}
                     >
                       <span className="flex items-center justify-between gap-2 text-sm font-bold text-slate-900"><span>{item.label}</span><span>{item.attendeeCount}</span></span>
-                      <span className="mt-1 block text-[11px] text-slate-500">Sent {item.deliveries.sent} · Failed {item.deliveries.failed} · Skipped {item.deliveries.skipped}</span>
+                      <span className="mt-1 block text-[11px] text-slate-500">Sent {item.deliveries.sent} · Failed {item.deliveries.failed} · Skipped {item.deliveries.skipped} · Review {item.deliveries.pending_review || 0}</span>
                     </button>
                   ))}
                   <button type="button" onClick={refreshFollowUps} disabled={followUpLoading} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold text-slate-700 disabled:opacity-50">{followUpLoading ? "Refreshing…" : "Refresh counts and delivery status"}</button>
@@ -543,29 +737,100 @@ export default function AdminWebinars() {
                     <p className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
                       Message type: <strong>{followUpSegment === "paid" ? "Operational (paid attendees)" : "Promotional (consented attendees only)"}</strong>
                     </p>
-                    <label className="block text-sm font-semibold text-slate-700">Delay after entering this stage (minutes)
-                      <input type="number" min="0" max="43200" required value={followUpForm.delayMinutes} onChange={(event) => setFollowUpForm((current) => ({ ...current, delayMinutes: event.target.value }))} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5 font-normal sm:max-w-xs" />
+                    <label className="block text-sm font-semibold text-slate-700">Delivery mode
+                      <select value={followUpForm.deliveryMode} onChange={(event) => setFollowUpForm((current) => ({ ...current, deliveryMode: event.target.value }))} className="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 font-normal sm:max-w-md">
+                        <option value="automatic">Automatic — send when each step is due</option>
+                        <option value="manual_review">Manual review — approve each email before sending</option>
+                      </select>
                     </label>
-                    <label className="block text-sm font-semibold text-slate-700">Subject
-                      <input maxLength={200} required value={followUpForm.subject} onChange={(event) => setFollowUpForm((current) => ({ ...current, subject: event.target.value }))} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5 font-normal" />
-                    </label>
-                    <label className="block text-sm font-semibold text-slate-700">Message template
-                      <textarea required maxLength={10000} rows={7} value={followUpForm.messageTemplate} onChange={(event) => setFollowUpForm((current) => ({ ...current, messageTemplate: event.target.value }))} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5 font-normal" />
-                    </label>
-                    <p className="text-xs leading-5 text-slate-500">Variables: <code>{"{{attendeeName}}"}</code>, <code>{"{{webinarTitle}}"}</code>, <code>{"{{presenterName}}"}</code>, <code>{"{{shareLink}}"}</code>, <code>{"{{resumeLink}}"}</code>. Links return to the webinar registration/resume route and never contain a private payment destination.</p>
-                    <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-                      <h4 className="text-sm font-bold text-slate-800">Preview</h4>
-                      <p className="mt-2 text-sm font-semibold text-slate-800">{previewTemplate(followUpForm.subject, followUpWebinar)}</p>
-                      <pre className="mt-2 whitespace-pre-wrap break-words font-sans text-sm leading-6 text-slate-600">{previewTemplate(followUpForm.messageTemplate, followUpWebinar)}</pre>
+                    <div className="space-y-4">
+                      {followUpForm.steps.map((step, index) => (
+                        <article key={step.stepId} className="space-y-4 rounded-xl border border-slate-200 p-4">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <h4 className="font-bold text-slate-900">Email {index + 1}</h4>
+                            <div className="flex items-center gap-2">
+                              <button type="button" onClick={() => setActiveTemplateStep(index)} className={`rounded-lg px-3 py-1.5 text-xs font-bold ${activeTemplateStep === index ? "bg-emerald-100 text-emerald-900" : "border border-slate-200 text-slate-600"}`}>Use templates here</button>
+                              {followUpForm.steps.length > 1 && <button type="button" aria-label={`Remove email step ${index + 1}`} onClick={() => setFollowUpForm((current) => ({ ...current, steps: current.steps.filter((_, stepIndex) => stepIndex !== index) }))} className="rounded-lg p-2 text-rose-700 hover:bg-rose-50"><FiTrash2 /></button>}
+                            </div>
+                          </div>
+                          <label className="block text-sm font-semibold text-slate-700">{index === 0 ? "Delay after entering this stage (minutes)" : "Delay after the previous email (minutes)"}
+                            <input type="number" min="0" max="43200" required value={step.delayMinutes} onChange={(event) => updateFollowUpStep(index, "delayMinutes", event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5 font-normal sm:max-w-xs" />
+                          </label>
+                          <label className="block text-sm font-semibold text-slate-700">{index === 0 ? "Subject" : `Subject — email ${index + 1}`}
+                            <input maxLength={200} required value={step.subject} onFocus={() => setActiveTemplateStep(index)} onChange={(event) => updateFollowUpStep(index, "subject", event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5 font-normal" />
+                          </label>
+                          <label className="block text-sm font-semibold text-slate-700">{index === 0 ? "Message template" : `Message template — email ${index + 1}`}
+                            <textarea required maxLength={10000} rows={6} value={step.messageTemplate} onFocus={() => setActiveTemplateStep(index)} onChange={(event) => updateFollowUpStep(index, "messageTemplate", event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5 font-normal" />
+                          </label>
+                          <div className="rounded-lg bg-slate-50 p-3">
+                            <h5 className="text-xs font-bold uppercase tracking-wide text-slate-600">Email {index + 1} preview</h5>
+                            <p className="mt-2 text-sm font-semibold text-slate-800">{previewTemplate(step.subject, followUpWebinar)}</p>
+                            <pre className="mt-2 whitespace-pre-wrap break-words font-sans text-sm leading-6 text-slate-600">{previewTemplate(step.messageTemplate, followUpWebinar)}</pre>
+                          </div>
+                        </article>
+                      ))}
+                      {followUpForm.steps.length < 12 && <button type="button" onClick={addFollowUpStep} className="inline-flex items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-sm font-bold text-slate-700 hover:bg-slate-50"><FiPlus />Add email step</button>}
                     </div>
+                    <p className="text-xs leading-5 text-slate-500">Variables: <code>{"{{attendeeName}}"}</code>, <code>{"{{webinarTitle}}"}</code>, <code>{"{{presenterName}}"}</code>, <code>{"{{shareLink}}"}</code>, <code>{"{{resumeLink}}"}</code>. Links return to the webinar registration/resume route and never contain a private payment destination.</p>
+                    <section className="space-y-3 rounded-xl border border-slate-200 p-4" aria-label="Reusable email templates">
+                      <div><h4 className="text-sm font-bold text-slate-900">Reusable templates</h4><p className="mt-1 text-xs text-slate-500">Apply a saved email to the selected step, or save this step as a reusable template.</p></div>
+                      <div className="grid gap-3 sm:grid-cols-[1fr_auto]">
+                        <label className="text-sm font-semibold text-slate-700">Saved template
+                          <select aria-label="Reusable email template" value={selectedTemplateId} onChange={(event) => setSelectedTemplateId(event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 font-normal">
+                            <option value="">Choose a template</option>
+                            {followUpTemplates.filter((item) => item.purpose === (followUpSegment === "paid" ? "operational" : "promotional")).map((item) => <option key={item._id} value={item._id}>{item.name}</option>)}
+                          </select>
+                        </label>
+                        <button type="button" onClick={applyTemplateToStep} disabled={!selectedTemplateId} className="self-end rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-bold text-slate-700 disabled:opacity-50">Apply to email {activeTemplateStep + 1}</button>
+                      </div>
+                      <div className="grid gap-3 sm:grid-cols-[1fr_auto_auto]">
+                        <label className="text-sm font-semibold text-slate-700">Template name
+                          <input value={templateName} onChange={(event) => setTemplateName(event.target.value)} maxLength={100} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5 font-normal" />
+                        </label>
+                        <button type="button" onClick={persistCurrentTemplate} disabled={!templateName.trim() || !followUpForm.steps[activeTemplateStep]?.subject.trim() || !followUpForm.steps[activeTemplateStep]?.messageTemplate.trim()} className="self-end rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-bold text-slate-700 disabled:opacity-50">{selectedTemplateId ? "Update template" : "Save template"}</button>
+                        <button type="button" onClick={removeSelectedTemplate} disabled={!selectedTemplateId} className="self-end rounded-lg border border-rose-200 px-4 py-2.5 text-sm font-bold text-rose-700 disabled:opacity-50">Delete</button>
+                      </div>
+                    </section>
                     <div className="grid gap-3 rounded-xl border border-slate-200 p-4 sm:grid-cols-[1fr_auto] sm:items-end">
                       <label className="text-sm font-semibold text-slate-700">Test-send recipient
                         <input type="email" value={followUpTestEmail} onChange={(event) => setFollowUpTestEmail(event.target.value)} placeholder="you@example.com" className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5 font-normal" />
                       </label>
-                      <button type="button" onClick={sendFollowUpTest} disabled={!followUpIsSaved || !followUpTestEmail.trim() || followUpTestSending} className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-bold text-slate-700 disabled:opacity-50">{followUpTestSending ? "Sending test…" : "Send test email"}</button>
+                      <button type="button" onClick={sendFollowUpTest} disabled={!followUpIsSaved || !followUpTestEmail.trim() || followUpTestSending} className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-bold text-slate-700 disabled:opacity-50">{followUpTestSending ? "Sending test…" : `Test email ${activeTemplateStep + 1}`}</button>
                       {!followUpIsSaved && <p className="text-xs text-slate-500 sm:col-span-2">Save this sequence before sending a test.</p>}
                     </div>
-                    <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs font-semibold text-slate-600"><span>Sent: {activeFollowUpSegment.deliveries.sent}</span><span>Failed: {activeFollowUpSegment.deliveries.failed}</span><span>Skipped: {activeFollowUpSegment.deliveries.skipped}</span><span>Pending: {activeFollowUpSegment.deliveries.pending + activeFollowUpSegment.deliveries.sending}</span></div>
+                    <section className="space-y-3 rounded-xl border border-amber-200 bg-amber-50/60 p-4">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div><h4 className="font-bold text-slate-900">Manual review queue</h4><p className="mt-1 text-xs text-slate-600">Only due emails are listed. Eligibility is checked again when sending.</p></div>
+                        <button type="button" onClick={openWebinarCommunications} className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-700"><FiSend />Open in Communications</button>
+                      </div>
+                      {followUpReviewLoading ? <p className="text-sm text-slate-500">Loading review queue…</p> : followUpReviewQueue.length === 0 ? <p className="text-sm text-slate-600">No emails currently awaiting review.</p> : (
+                        <>
+                          <div className="space-y-2">{followUpReviewQueue.map((delivery) => <label key={delivery._id} className="flex items-start gap-3 rounded-lg border border-amber-200 bg-white p-3 text-sm">
+                            <input type="checkbox" checked={selectedReviewIds.includes(delivery._id)} onChange={(event) => setSelectedReviewIds((current) => event.target.checked ? [...current, delivery._id] : current.filter((id) => id !== delivery._id))} aria-label={`Approve email for ${delivery.recipientEmail}`} />
+                            <span className="min-w-0"><strong className="block text-slate-900">{delivery.recipientName} · {delivery.recipientEmail}</strong><span className="mt-1 block font-semibold text-slate-700">{delivery.subject}</span><span className="mt-1 block text-xs text-slate-500">{delivery.messageTemplate}</span></span>
+                          </label>)}</div>
+                          <button type="button" onClick={approveSelectedFollowUps} disabled={!selectedReviewIds.length || followUpSaving} className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-bold text-white disabled:opacity-50">{followUpSaving ? "Approving…" : `Approve and send selected (${selectedReviewIds.length})`}</button>
+                        </>
+                      )}
+                    </section>
+                    <section className="space-y-3 rounded-xl border border-slate-200 p-4">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div><h4 className="font-bold text-slate-900">Attendee contacts</h4><p className="mt-1 text-xs text-slate-600">{followUpContactsTotal} registered in this segment; {followUpContacts.filter((contact) => contact.sendEligible).length} eligible on this page.</p></div>
+                        <button type="button" onClick={openWebinarCommunications} className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold text-slate-700">Contact {selectedFollowUpContactIds.length ? `${selectedFollowUpContactIds.length} selected` : "leads"} in Communications</button>
+                      </div>
+                      {followUpContactsLoading ? <p className="text-sm text-slate-500">Loading attendee contacts…</p> : followUpContacts.length === 0 ? <p className="text-sm text-slate-600">No registrants are currently in this segment.</p> : (
+                        <div className="space-y-2">{followUpContacts.map((contact) => <article key={contact._id} className="flex flex-wrap items-start justify-between gap-2 rounded-lg border border-slate-100 bg-slate-50 p-3">
+                          <div className="flex items-start gap-3"><input type="checkbox" aria-label={`Select ${contact.email} for Communications`} checked={selectedFollowUpContactIds.includes(contact._id)} disabled={!contact.sendEligible || (!selectedFollowUpContactIds.includes(contact._id) && selectedFollowUpContactIds.length >= 50)} onChange={(event) => setSelectedFollowUpContactIds((current) => event.target.checked ? [...current, contact._id] : current.filter((id) => id !== contact._id))} /><div><strong className="block text-sm text-slate-900">{contact.fullName}</strong><span className="text-sm text-slate-700">{contact.email}</span><p className="mt-1 text-xs text-slate-500">{contact.paymentStatus === "paid" ? "Paid" : contact.promotionalUnsubscribedAt ? "Unsubscribed" : contact.promotionalConsent ? "Promotional consent given" : "No promotional consent"}</p></div></div>
+                          <span className={`rounded-full px-2.5 py-1 text-xs font-bold ${contact.sendEligible ? "bg-emerald-100 text-emerald-900" : "bg-slate-200 text-slate-700"}`}>{contact.sendEligible ? "Eligible" : contact.eligibilityReason}</span>
+                        </article>)}</div>
+                      )}
+                      <div className="flex items-center justify-between border-t border-slate-100 pt-3 text-xs">
+                        <button type="button" disabled={followUpContactsPage <= 1 || followUpContactsLoading} onClick={() => setFollowUpContactsPage((page) => page - 1)} className="rounded-lg border border-slate-300 px-3 py-1.5 font-bold disabled:opacity-40">Previous</button>
+                        <span className="text-slate-500">Page {followUpContactsPage} of {Math.max(1, Math.ceil(followUpContactsTotal / 25))}</span>
+                        <button type="button" disabled={followUpContactsPage * 25 >= followUpContactsTotal || followUpContactsLoading} onClick={() => setFollowUpContactsPage((page) => page + 1)} className="rounded-lg border border-slate-300 px-3 py-1.5 font-bold disabled:opacity-40">Next</button>
+                      </div>
+                    </section>
+                    <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs font-semibold text-slate-600"><span>Sent: {activeFollowUpSegment.deliveries.sent}</span><span>Failed: {activeFollowUpSegment.deliveries.failed}</span><span>Skipped: {activeFollowUpSegment.deliveries.skipped}</span><span>Pending: {activeFollowUpSegment.deliveries.pending + activeFollowUpSegment.deliveries.sending}</span><span>Review: {activeFollowUpSegment.deliveries.pending_review || 0}</span></div>
                     <div className="flex justify-end border-t border-slate-200 pt-4"><button type="submit" disabled={followUpSaving} className="rounded-lg bg-emerald-700 px-5 py-2.5 text-sm font-bold text-white disabled:opacity-50">{followUpSaving ? "Saving…" : "Save follow-up sequence"}</button></div>
                   </form>
                 )}

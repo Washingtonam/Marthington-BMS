@@ -5,12 +5,13 @@ import WebinarAttendee from "./webinarAttendee.model.js";
 import {
   createAttendeeToken,
   hashAttendeeToken,
+  isCloudinaryImageUrl,
   isCloudinaryVideoUrl,
   isValidHttpUrl,
   slugifyWebinar,
   toPublicWebinar,
 } from "./webinar.utils.js";
-import { initializePayment } from "../payments/paystack.service.js";
+import { initializePayment, verifyPayment } from "../payments/paystack.service.js";
 import { stopPromotionalFollowUps } from "./webinarFollowUp.service.js";
 import { FOLLOW_UP_SEGMENT_LABELS, getAttendeeSegment } from "./webinarFollowUp.utils.js";
 import WebinarFollowUpDelivery from "./webinarFollowUpDelivery.model.js";
@@ -73,6 +74,24 @@ const normalizePayload = (body = {}) => {
     error.status = 400;
     throw error;
   }
+  const coverImageUrl = String(body.coverImageUrl || "").trim();
+  if (coverImageUrl && !isCloudinaryImageUrl(coverImageUrl)) {
+    const error = new Error("Webinar cover images must use an HTTPS Cloudinary image URL.");
+    error.status = 400;
+    throw error;
+  }
+  const supportWhatsapp = String(body.supportWhatsapp || "").trim();
+  if (supportWhatsapp && !/^\+?[1-9]\d{7,14}$/.test(supportWhatsapp)) {
+    const error = new Error("Enter a valid international WhatsApp number.");
+    error.status = 400;
+    throw error;
+  }
+  const coverImageAlt = String(body.coverImageAlt || "").trim().slice(0, 240);
+  if (coverImageUrl && !coverImageAlt) {
+    const error = new Error("Add a short description for the webinar cover image.");
+    error.status = 400;
+    throw error;
+  }
   if (!["paystack", "external_link"].includes(actionType)) {
     const error = new Error("Choose Paystack Checkout or Direct External Link for the offer.");
     error.status = 400;
@@ -96,6 +115,9 @@ const normalizePayload = (body = {}) => {
     presenterRole: String(body.presenterRole || "Founder, Marthington").trim(),
     sessionLabel: String(body.sessionLabel || "Scheduled Briefing").trim(),
     videoUrl,
+    coverImageUrl,
+    coverImageAlt,
+    supportWhatsapp,
     videoDurationSec: Number.isFinite(Number(body.videoDurationSec))
       ? Number(body.videoDurationSec)
       : undefined,
@@ -137,6 +159,14 @@ export const uploadVideo = (req, res) => {
     videoUrl: result.secure_url,
     duration: Number(result.duration) || 0,
   });
+};
+
+export const uploadCoverImage = (req, res) => {
+  const result = req.file?.cloudinaryResult;
+  if (!result?.secure_url) {
+    return res.status(400).json({ message: "Choose a JPG, PNG, or WebP cover image to upload." });
+  }
+  return res.json({ imageUrl: result.secure_url });
 };
 
 export const listWebinars = async (_req, res) => {
@@ -431,14 +461,19 @@ export const initializeWebinarPayment = async (req, res) => {
         attendeeId: attendee._id.toString(),
       },
     });
-    await WebinarAttendee.updateOne(
-      { _id: attendee._id, paymentStatus: { $ne: "paid" }, checkoutStartedAt: null },
-      { $set: { checkoutStartedAt: new Date() } }
-    );
-    await WebinarAttendee.updateOne(
+    const updated = await WebinarAttendee.updateOne(
       { _id: attendee._id, paymentStatus: { $ne: "paid" } },
-      { $set: { paymentStatus: "pending" } }
+      {
+        $set: {
+          checkoutReference: payment.reference,
+          checkoutStartedAt: attendee.checkoutStartedAt || new Date(),
+          paymentStatus: "pending",
+        },
+      }
     );
+    if (!updated.matchedCount) {
+      return res.status(409).json({ message: "This attendee already has paid access." });
+    }
     return res.json({
       authorizationUrl: payment.authorization_url,
       reference: payment.reference,
@@ -505,6 +540,56 @@ export const processWebinarPayment = async (paymentData) => {
   throw new Error("Webinar payment was already reconciled with another reference.");
 };
 
+export const resolveWebinarPaymentReturn = async ({
+  webinar,
+  attendee,
+  reference,
+  verify = verifyPayment,
+}) => {
+  if (attendee.paymentStatus === "paid") {
+    return {
+      status: "paid",
+      unlocked: true,
+      destinationUrl: webinar.offer.destinationUrl,
+    };
+  }
+
+  if (!reference || reference !== attendee.checkoutReference) {
+    return { status: "processing", unlocked: false };
+  }
+
+  const transaction = await verify(reference);
+  const metadata = transaction?.metadata || {};
+  if (
+    transaction?.reference !== reference
+    || metadata.type !== "webinar_offer"
+    || String(metadata.webinarId) !== String(webinar._id)
+    || String(metadata.attendeeId) !== String(attendee._id)
+  ) {
+    const error = new Error("Paystack returned a transaction that does not match this webinar checkout.");
+    error.status = 502;
+    throw error;
+  }
+
+  if (
+    transaction.status === "success"
+    && (
+      String(transaction.currency).toUpperCase() !== "NGN"
+      || Number(transaction.amount) !== webinar.offer.amountNgn * 100
+    )
+  ) {
+    const error = new Error("The confirmed Paystack transaction does not match this webinar offer.");
+    error.status = 502;
+    throw error;
+  }
+
+  if (["failed", "abandoned"].includes(transaction.status)) {
+    return { status: "failed", unlocked: false };
+  }
+
+  return { status: "processing", unlocked: false };
+};
+
 export const verifyAccess = async (req, res) => {
   const webinar = await getActiveWebinar(req.params.slug);
   if (!webinar) return res.status(404).json({ message: "This webinar is not available." });
@@ -514,9 +599,18 @@ export const verifyAccess = async (req, res) => {
     req.headers["x-webinar-attendee-token"]
   );
   if (!attendee) return res.status(401).json({ message: "Register again to verify access." });
-  if (attendee.paymentStatus !== "paid") return res.json({ unlocked: false });
-  return res.json({
-    unlocked: true,
-    destinationUrl: webinar.offer.destinationUrl,
-  });
+  if (!webinar.offer?.enabled || webinar.offer.actionType !== "paystack") {
+    return res.status(400).json({ message: "This webinar does not have a Paystack offer." });
+  }
+  try {
+    const result = await resolveWebinarPaymentReturn({
+      webinar,
+      attendee,
+      reference: String(req.query.reference || "").trim(),
+    });
+    return res.json(result);
+  } catch (error) {
+    error.status = error.status || 502;
+    throw error;
+  }
 };

@@ -6,10 +6,12 @@ import WebinarAttendee from "./webinarAttendee.model.js";
 import WebinarFollowUpDelivery from "./webinarFollowUpDelivery.model.js";
 import WebinarFollowUpSequence from "./webinarFollowUpSequence.model.js";
 import WebinarEmailSuppression from "./webinarEmailSuppression.model.js";
+import WebinarManualEmailCampaign from "./webinarManualEmailCampaign.model.js";
 import { sendWebinarFollowUpEmail } from "../../utils/emailService.js";
 import {
   FOLLOW_UP_SEGMENTS,
   getAttendeeSegment,
+  getSequenceSteps,
   getSegmentEnteredAt,
   interpolateFollowUpTemplate,
 } from "./webinarFollowUp.utils.js";
@@ -54,7 +56,7 @@ export const isFollowUpEligible = ({ sequence, delivery, attendee, webinar, user
 export const stopPromotionalFollowUps = async ({ attendeeId, email, reason }) => {
   const query = {
     purpose: "promotional",
-    status: { $in: ["pending", "sending", "failed"] },
+    status: { $in: ["pending", "pending_review", "sending", "failed"] },
   };
   if (attendeeId) query.attendeeId = attendeeId;
   if (email) query.recipientEmail = String(email).trim().toLowerCase();
@@ -65,7 +67,7 @@ export const stopPromotionalFollowUps = async ({ attendeeId, email, reason }) =>
 
 export const stopFollowUpSequence = async (sequenceId, reason = "sequence_disabled") => {
   await WebinarFollowUpDelivery.updateMany(
-    { sequenceId, status: { $in: ["pending", "sending", "failed"] } },
+    { sequenceId, status: { $in: ["pending", "pending_review", "sending", "failed"] } },
     { $set: { status: "skipped", lockedAt: null, skipReason: reason } }
   );
 };
@@ -73,7 +75,7 @@ export const stopFollowUpSequence = async (sequenceId, reason = "sequence_disabl
 export const stopPromotionalFollowUpsByEmail = (email) =>
   stopPromotionalFollowUps({ email, reason: "user_opted_out" });
 
-const hasBmsUserMarketingOptOut = async (email, models) => {
+export const hasBmsUserMarketingOptOut = async (email, models) => {
   if (await models.WebinarEmailSuppression.exists({ email })) return true;
   const user = await models.User.findOne({ email }).select("_id").lean();
   if (!user) return false;
@@ -105,6 +107,26 @@ const getRecentPromotionalSend = async (email, models, now) => models.WebinarFol
   .select("sentAt")
   .lean();
 
+const refreshManualCampaignStatus = async (campaignId, models) => {
+  if (!campaignId || !models.WebinarManualEmailCampaign) return;
+  const counts = await models.WebinarFollowUpDelivery.aggregate([
+    { $match: { campaignId } },
+    { $group: { _id: "$status", count: { $sum: 1 } } },
+  ]);
+  const byStatus = new Map(counts.map((item) => [item._id, item.count]));
+  const waiting = (byStatus.get("pending") || 0) + (byStatus.get("sending") || 0);
+  const sent = byStatus.get("sent") || 0;
+  const failed = (byStatus.get("failed") || 0) + (byStatus.get("skipped") || 0);
+  const status = waiting
+    ? "queued"
+    : sent && failed
+      ? "partial"
+      : sent
+        ? "sent"
+        : "failed";
+  await models.WebinarManualEmailCampaign.updateOne({ _id: campaignId }, { $set: { status } });
+};
+
 export const deliverFollowUpDelivery = async (deliveryId, {
   now = new Date(),
   sendEmail = sendWebinarFollowUpEmail,
@@ -116,6 +138,7 @@ export const deliverFollowUpDelivery = async (deliveryId, {
     WebinarFollowUpDelivery,
     WebinarFollowUpSequence,
     WebinarEmailSuppression,
+    WebinarManualEmailCampaign,
     User,
     EmailPreference,
   },
@@ -129,16 +152,27 @@ export const deliverFollowUpDelivery = async (deliveryId, {
   );
   if (!delivery) return { status: "not_claimed" };
 
-  const [sequence, attendee, webinar] = await Promise.all([
-    models.WebinarFollowUpSequence.findById(delivery.sequenceId),
+  const [sequence, campaign, attendee, webinar] = await Promise.all([
+    delivery.source === "manual"
+      ? Promise.resolve(null)
+      : models.WebinarFollowUpSequence.findById(delivery.sequenceId),
+    delivery.source === "manual"
+      ? models.WebinarManualEmailCampaign.findById(delivery.campaignId)
+      : Promise.resolve(null),
     models.WebinarAttendee.findById(delivery.attendeeId),
     models.Webinar.findById(delivery.webinarId),
   ]);
-  if (!sequence || !attendee || !webinar) {
+  const messageSequence = sequence || (campaign ? {
+    enabled: campaign.status === "queued" || campaign.status === "partial",
+    purpose: "promotional",
+    segment: campaign.segment,
+  } : null);
+  if (!messageSequence || !attendee || !webinar) {
     await deliveryModel.updateOne(
       { _id: delivery._id, status: "sending" },
       { $set: { status: "skipped", lockedAt: null, skipReason: "record_missing" } }
     );
+    await refreshManualCampaignStatus(delivery.campaignId, models);
     return { status: "skipped", reason: "record_missing" };
   }
 
@@ -146,7 +180,7 @@ export const deliverFollowUpDelivery = async (deliveryId, {
     ? await isUserOptedOut(attendee.email, models)
     : false;
   const eligibility = isFollowUpEligible({
-    sequence,
+    sequence: messageSequence,
     delivery,
     attendee,
     webinar,
@@ -163,7 +197,17 @@ export const deliverFollowUpDelivery = async (deliveryId, {
         },
       }
     );
+    await refreshManualCampaignStatus(delivery.campaignId, models);
     return { status: "skipped", reason: eligibility.reason };
+  }
+
+  if (sequence?.deliveryMode === "manual_review" && !delivery.approvedAt) {
+    await deliveryModel.updateOne(
+      { _id: delivery._id, status: "sending" },
+      { $set: { status: "skipped", lockedAt: null, skipReason: "approval_required" } }
+    );
+    await refreshManualCampaignStatus(delivery.campaignId, models);
+    return { status: "skipped", reason: "approval_required" };
   }
 
   if (delivery.purpose === "promotional") {
@@ -190,8 +234,48 @@ export const deliverFollowUpDelivery = async (deliveryId, {
     shareLink,
     resumeLink: shareLink,
   };
-  const subject = interpolateFollowUpTemplate(sequence.subject, variables).replace(/[\r\n]+/g, " ").slice(0, 200);
-  const bodyText = interpolateFollowUpTemplate(sequence.messageTemplate, variables);
+  const step = sequence
+    ? getSequenceSteps(sequence).find((item) => item.stepId === (delivery.stepId || "legacy"))
+    : campaign;
+  if (!step) {
+    await deliveryModel.updateOne(
+      { _id: delivery._id, status: "sending" },
+      { $set: { status: "skipped", lockedAt: null, skipReason: "step_missing" } }
+    );
+    await refreshManualCampaignStatus(delivery.campaignId, models);
+    return { status: "skipped", reason: "step_missing" };
+  }
+  if (sequence) {
+    const steps = getSequenceSteps(sequence);
+    const stepIndex = steps.findIndex((item) => item.stepId === step.stepId);
+    if (stepIndex > 0) {
+      const previousStepIds = steps.slice(0, stepIndex).map((item) => item.stepId);
+      const previousDeliveries = await deliveryModel.find({
+        sequenceId: sequence._id,
+        attendeeId: attendee._id,
+        stepId: { $in: previousStepIds },
+      }).select("stepId status").lean();
+      const sentPreviousSteps = new Set(
+        previousDeliveries.filter((item) => item.status === "sent").map((item) => item.stepId)
+      );
+      if (previousStepIds.some((stepId) => !sentPreviousSteps.has(stepId))) {
+        await deliveryModel.updateOne(
+          { _id: delivery._id, status: "sending" },
+          {
+            $set: {
+              status: "pending",
+              lockedAt: null,
+              nextAttemptAt: new Date(now.getTime() + 60 * 1000),
+            },
+            $inc: { attempts: -1 },
+          }
+        );
+        return { status: "deferred", reason: "previous_step_not_sent" };
+      }
+    }
+  }
+  const subject = interpolateFollowUpTemplate(step.subject, variables).replace(/[\r\n]+/g, " ").slice(0, 200);
+  const bodyText = interpolateFollowUpTemplate(step.messageTemplate, variables);
 
   try {
     await sendEmail({
@@ -217,6 +301,7 @@ export const deliverFollowUpDelivery = async (deliveryId, {
         },
       }
     );
+    if (terminal) await refreshManualCampaignStatus(delivery.campaignId, models);
     return { status: terminal ? "failed" : "retrying", error: formatError(error) };
   }
 
@@ -230,35 +315,43 @@ export const deliverFollowUpDelivery = async (deliveryId, {
       { $set: { lastPromotionalEmailAt: now } }
     );
   }
+  await refreshManualCampaignStatus(delivery.campaignId, models);
   return { status: "sent" };
 };
 
 const createScheduledDelivery = async (sequence, attendee, enteredAt, now) => {
-  const dueAt = new Date(new Date(enteredAt).getTime() + sequence.delayMinutes * 60 * 1000);
-  try {
-    const result = await WebinarFollowUpDelivery.updateOne(
-      { sequenceId: sequence._id, attendeeId: attendee._id },
-      {
-        $setOnInsert: {
-          webinarId: sequence.webinarId,
-          sequenceId: sequence._id,
-          attendeeId: attendee._id,
-          segment: sequence.segment,
-          purpose: sequence.purpose,
-          recipientEmail: attendee.email,
-          recipientName: attendee.fullName,
-          status: "pending",
-          attempts: 0,
-          nextAttemptAt: dueAt > now ? dueAt : now,
+  let cumulativeDelay = 0;
+  const steps = getSequenceSteps(sequence);
+  let scheduled = 0;
+  for (const step of steps) {
+    cumulativeDelay += Number(step.delayMinutes) || 0;
+    const dueAt = new Date(new Date(enteredAt).getTime() + cumulativeDelay * 60 * 1000);
+    try {
+      const result = await WebinarFollowUpDelivery.updateOne(
+        { sequenceId: sequence._id, attendeeId: attendee._id, stepId: step.stepId },
+        {
+          $setOnInsert: {
+            webinarId: sequence.webinarId,
+            sequenceId: sequence._id,
+            attendeeId: attendee._id,
+            stepId: step.stepId,
+            segment: sequence.segment,
+            purpose: sequence.purpose,
+            recipientEmail: attendee.email,
+            recipientName: attendee.fullName,
+            status: sequence.deliveryMode === "manual_review" ? "pending_review" : "pending",
+            attempts: 0,
+            nextAttemptAt: dueAt > now ? dueAt : now,
+          },
         },
-      },
-      { upsert: true }
-    );
-    return Boolean(result.upsertedCount);
-  } catch (error) {
-    if (error?.code !== 11000) throw error;
-    return false;
+        { upsert: true }
+      );
+      if (result.upsertedCount) scheduled += 1;
+    } catch (error) {
+      if (error?.code !== 11000) throw error;
+    }
   }
+  return scheduled;
 };
 
 export const scheduleFollowUpDeliveries = async (sequence, now = new Date()) => {
@@ -279,7 +372,7 @@ export const scheduleFollowUpDeliveries = async (sequence, now = new Date()) => 
     if (getAttendeeSegment(attendee) !== sequence.segment) continue;
     const enteredAt = getSegmentEnteredAt(attendee, sequence.segment);
     if (!enteredAt) continue;
-    if (await createScheduledDelivery(sequence, attendee, enteredAt, now)) scheduled += 1;
+    scheduled += await createScheduledDelivery(sequence, attendee, enteredAt, now);
   }
   return scheduled;
 };

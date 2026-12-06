@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   createAttendeeToken,
   hashAttendeeToken,
+  isCloudinaryImageUrl,
   isCloudinaryVideoUrl,
   isValidHttpUrl,
   slugifyWebinar,
@@ -47,6 +48,12 @@ test("webinar video URLs must be HTTPS Cloudinary video assets", () => {
   assert.equal(isCloudinaryVideoUrl("https://res.cloudinary.com/demo/video/upload/training.webm"), true);
   assert.equal(isCloudinaryVideoUrl("http://res.cloudinary.com/demo/video/upload/training.mp4"), false);
   assert.equal(isCloudinaryVideoUrl("https://example.com/video.mp4"), false);
+});
+
+test("webinar cover image URLs accept only HTTPS Cloudinary image assets", () => {
+  assert.equal(isCloudinaryImageUrl("https://res.cloudinary.com/demo/image/upload/cover.webp"), true);
+  assert.equal(isCloudinaryImageUrl("http://res.cloudinary.com/demo/image/upload/cover.png"), false);
+  assert.equal(isCloudinaryImageUrl("https://example.com/cover.png"), false);
 });
 
 test("offer destination accepts only HTTP(S) URLs", () => {

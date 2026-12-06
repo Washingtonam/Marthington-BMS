@@ -21,6 +21,7 @@ const webinarAttendeeSchema = new mongoose.Schema(
       default: "not_required",
     },
     paystackReference: { type: String, default: "", trim: true, maxlength: 120 },
+    checkoutReference: { type: String, default: "", trim: true, maxlength: 120 },
     paidAt: { type: Date, default: null },
     promotionalConsent: { type: Boolean, default: false },
     promotionalConsentAt: { type: Date, default: null },

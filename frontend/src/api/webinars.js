@@ -28,17 +28,53 @@ export const saveWebinarFollowUp = (id, segment, payload) =>
     body: JSON.stringify(payload),
   });
 
-export const sendWebinarFollowUpTest = (id, segment, email) =>
+export const sendWebinarFollowUpTest = (id, segment, email, stepId = "") =>
   request(`/super-admin/webinars/${encodeURIComponent(id)}/follow-ups/${encodeURIComponent(segment)}/test`, {
     method: "POST",
-    body: JSON.stringify({ email }),
+    body: JSON.stringify({ email, stepId }),
   });
 
-export const uploadWebinarVideo = (file, onProgress = () => {}) => new Promise((resolve, reject) => {
+export const getWebinarFollowUpContacts = (id, segment, page = 1, limit = 25, attendeeIds = []) => {
+  const query = new URLSearchParams({ page: String(page), limit: String(limit) });
+  if (attendeeIds.length) query.set("attendeeIds", attendeeIds.join(","));
+  return request(`/super-admin/webinars/${encodeURIComponent(id)}/follow-ups/${encodeURIComponent(segment)}/contacts?${query}`);
+};
+
+export const getWebinarFollowUpReviewQueue = (id, segment, page = 1, limit = 25) =>
+  request(`/super-admin/webinars/${encodeURIComponent(id)}/follow-ups/${encodeURIComponent(segment)}/review?page=${page}&limit=${limit}`);
+
+export const approveWebinarFollowUpDeliveries = (id, segment, deliveryIds) =>
+  request(`/super-admin/webinars/${encodeURIComponent(id)}/follow-ups/${encodeURIComponent(segment)}/review/approve`, {
+    method: "POST",
+    body: JSON.stringify({ deliveryIds }),
+  });
+
+export const sendManualWebinarFollowUp = (id, segment, payload, idempotencyKey) =>
+  request(`/super-admin/webinars/${encodeURIComponent(id)}/follow-ups/${encodeURIComponent(segment)}/manual`, {
+    method: "POST",
+    headers: { "X-Idempotency-Key": idempotencyKey },
+    body: JSON.stringify(payload),
+  });
+
+export const listWebinarFollowUpTemplates = () =>
+  request("/super-admin/webinar-follow-up-templates");
+
+export const saveWebinarFollowUpTemplate = (payload, templateId = "") =>
+  request(
+    templateId
+      ? `/super-admin/webinar-follow-up-templates/${encodeURIComponent(templateId)}`
+      : "/super-admin/webinar-follow-up-templates",
+    { method: templateId ? "PUT" : "POST", body: JSON.stringify(payload) }
+  );
+
+export const deleteWebinarFollowUpTemplate = (templateId) =>
+  request(`/super-admin/webinar-follow-up-templates/${encodeURIComponent(templateId)}`, { method: "DELETE" });
+
+const uploadWebinarFile = (endpoint, fieldName, file, onProgress = () => {}, fallbackMessage) => new Promise((resolve, reject) => {
   const formData = new FormData();
-  formData.append("video", file);
+  formData.append(fieldName, file);
   const xhr = new XMLHttpRequest();
-  xhr.open("POST", `${API_URL}/super-admin/webinars/upload-video`);
+  xhr.open("POST", `${API_URL}/super-admin/webinars/${endpoint}`);
   const token = localStorage.getItem("bms_token");
   if (token) xhr.setRequestHeader("Authorization", `Bearer ${token}`);
   xhr.upload.addEventListener("progress", (event) => {
@@ -49,19 +85,25 @@ export const uploadWebinarVideo = (file, onProgress = () => {}) => new Promise((
     try {
       response = JSON.parse(xhr.responseText || "{}");
     } catch {
-      reject(new Error("The video upload returned an invalid response."));
+      reject(new Error("The upload returned an invalid response."));
       return;
     }
     if (xhr.status < 200 || xhr.status >= 300) {
-      reject(new Error(response.message || "Video upload failed."));
+      reject(new Error(response.message || fallbackMessage));
       return;
     }
     resolve(response);
   });
-  xhr.addEventListener("error", () => reject(new Error("Could not reach the server to upload the video.")));
-  xhr.addEventListener("abort", () => reject(new Error("Video upload was cancelled.")));
+  xhr.addEventListener("error", () => reject(new Error("Could not reach the server to upload the file.")));
+  xhr.addEventListener("abort", () => reject(new Error("Upload was cancelled.")));
   xhr.send(formData);
 });
+
+export const uploadWebinarVideo = (file, onProgress = () => {}) =>
+  uploadWebinarFile("upload-video", "video", file, onProgress, "Video upload failed.");
+
+export const uploadWebinarCover = (file, onProgress = () => {}) =>
+  uploadWebinarFile("upload-cover", "image", file, onProgress, "Cover image upload failed.");
 
 export const getPublicWebinar = (slug) =>
   request(`/webinars/public/${encodeURIComponent(slug)}`);
