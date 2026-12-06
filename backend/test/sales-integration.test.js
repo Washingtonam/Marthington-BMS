@@ -394,6 +394,50 @@ describe("sales integration with an in-memory replica set", { concurrency: false
     });
   });
 
+  test("replaces the receipt index without rejecting legacy null or empty receipt IDs", async () => {
+    await Sale.collection.dropIndex("receiptId_1");
+    await Sale.collection.createIndex({ receiptId: 1 }, { unique: true });
+    await Sale.collection.insertMany([
+      { receiptId: "RECEIPT-ONE" },
+      { receiptId: "RECEIPT-TWO" }
+    ]);
+
+    await ensureSaleIndexes();
+
+    const receiptIndex = (await Sale.collection.indexes()).find(({ key }) => (
+      Object.keys(key).length === 1 && key.receiptId === 1
+    ));
+    assert.equal(receiptIndex.unique, true);
+    assert.deepEqual(receiptIndex.partialFilterExpression, {
+      receiptId: { $type: "string", $gt: "" }
+    });
+
+    await Sale.collection.insertMany([
+      { receiptId: null },
+      { receiptId: null },
+      { receiptId: "" },
+      {}
+    ]);
+    await assert.rejects(
+      Sale.collection.insertOne({ receiptId: "RECEIPT-ONE" }),
+      (error) => error.code === 11000
+    );
+  });
+
+  test("stops receipt-index migration when actual receipt strings are duplicated", async () => {
+    await Sale.collection.dropIndex("receiptId_1");
+    await Sale.collection.insertMany([
+      { receiptId: "DUPLICATE-RECEIPT" },
+      { receiptId: "DUPLICATE-RECEIPT" }
+    ]);
+
+    await assert.rejects(
+      ensureSaleIndexes(),
+      /duplicate receipt ID "DUPLICATE-RECEIPT"/
+    );
+    assert.equal(await Sale.collection.countDocuments({ receiptId: "DUPLICATE-RECEIPT" }), 2);
+  });
+
   test("migrates the saved affiliate rate to 10% and exposes it in public pricing", async () => {
     const commissionSchedule = { directReferralBonus: 2500 };
     await SystemSettings.create({

@@ -245,9 +245,7 @@ const saleSchema = new mongoose.Schema(
     },
 
     receiptId: {
-      type: String,
-      unique: true,
-      index: true
+      type: String
     },
 
     status: {
@@ -335,6 +333,13 @@ saleSchema.index(
     partialFilterExpression: { clientOperationId: { $type: "string" } }
   }
 );
+saleSchema.index(
+  { receiptId: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { receiptId: { $type: "string", $gt: "" } }
+  }
+);
 saleSchema.index({ business: 1, customer: 1, createdAt: 1, followUpStatus: 1 });
 saleSchema.set("autoIndex", false);
 
@@ -350,6 +355,33 @@ export const ensureSaleIndexes = async () => {
   } catch (error) {
     if (error.code !== 26 && error.codeName !== "NamespaceNotFound") {
       throw error;
+    }
+  }
+
+  const receiptIdIndex = indexes.find(({ key }) => (
+    Object.keys(key).length === 1 && key.receiptId === 1
+  ));
+  const receiptIdFilter = receiptIdIndex?.partialFilterExpression?.receiptId;
+  const hasExpectedReceiptIdIndex = receiptIdIndex?.unique === true
+    && receiptIdFilter?.$type === "string"
+    && receiptIdFilter?.$gt === "";
+
+  if (!hasExpectedReceiptIdIndex) {
+    const duplicateReceiptIds = await Sale.aggregate([
+      { $match: { receiptId: { $type: "string", $gt: "" } } },
+      { $group: { _id: "$receiptId", count: { $sum: 1 } } },
+      { $match: { count: { $gt: 1 } } },
+      { $limit: 1 }
+    ]).allowDiskUse(true);
+
+    if (duplicateReceiptIds.length) {
+      throw new Error(
+        `Cannot build the unique receiptId index: duplicate receipt ID "${duplicateReceiptIds[0]._id}" exists.`
+      );
+    }
+
+    if (receiptIdIndex) {
+      await Sale.collection.dropIndex(receiptIdIndex.name);
     }
   }
 
