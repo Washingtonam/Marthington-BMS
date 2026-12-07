@@ -94,7 +94,7 @@ export const createValidatedPersonMask = (labels, width, height, personLabel) =>
     || !Number.isInteger(personLabel) || personLabel < 0) return null;
   const counts = new Map();
   labels.forEach((label) => counts.set(label, (counts.get(label) || 0) + 1));
-  if (counts.size !== 2 || !counts.has(personLabel)) return null;
+  if (!counts.has(personLabel)) return null;
   const rgba = new Uint8ClampedArray(labels.length * 4);
   labels.forEach((label, index) => {
     const offset = index * 4;
@@ -181,7 +181,10 @@ const createSegmenter = async () => {
   }
 };
 
-export default function WebinarStudio({ onClose, onVideoReady }) {
+const formatRecordingTime = (seconds) =>
+  `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
+
+export default function WebinarStudio({ onClose, onVideoReady, standalone = false }) {
   const canvasRef = useRef(null);
   const screenVideoRef = useRef(null);
   const cameraVideoRef = useRef(null);
@@ -202,21 +205,25 @@ export default function WebinarStudio({ onClose, onVideoReady }) {
   const settingsRef = useRef({});
   const pipDragRef = useRef(null);
   const segmentationFailedRef = useRef(false);
+  const segmenterLoadRef = useRef(null);
+  const captureGenerationRef = useRef(0);
 
   const [cameraEnabled, setCameraEnabled] = useState(true);
   const [microphoneEnabled, setMicrophoneEnabled] = useState(true);
   const [pictureInPicture, setPictureInPicture] = useState(true);
-  const [layoutMode, setLayoutMode] = useState("pip");
+  const [layoutMode, setLayoutMode] = useState(standalone ? "side-by-side" : "pip");
   const [pipGeometry, setPipGeometry] = useState({ x: 0.72, y: 0.66, width: 0.25 });
   const [pipShape, setPipShape] = useState("rounded");
-  const [splitRatio, setSplitRatio] = useState(0.4);
-  const [presenterSide, setPresenterSide] = useState("right");
+  const [splitRatio, setSplitRatio] = useState(standalone ? 0.25 : 0.4);
+  const [presenterSide, setPresenterSide] = useState(standalone ? "left" : "right");
   const [stageFill, setStageFill] = useState("#111827");
   const [backgroundMode, setBackgroundMode] = useState("original");
   const [backgroundFile, setBackgroundFile] = useState("");
+  const [segmentationReady, setSegmentationReady] = useState(false);
   const [capturing, setCapturing] = useState(false);
   const [starting, setStarting] = useState(false);
   const [recordingState, setRecordingState] = useState("idle");
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
   const [mimeType, setMimeType] = useState("");
   const [recordedBlob, setRecordedBlob] = useState(null);
   const [uploading, setUploading] = useState(false);
@@ -232,7 +239,7 @@ export default function WebinarStudio({ onClose, onVideoReady }) {
 
   settingsRef.current = {
     backgroundMode, pictureInPicture, cameraEnabled, layoutMode, pipGeometry,
-    pipShape, splitRatio, presenterSide, stageFill,
+    pipShape, splitRatio, presenterSide, stageFill, watermark: standalone,
   };
 
   useEffect(() => {
@@ -262,7 +269,53 @@ export default function WebinarStudio({ onClose, onVideoReady }) {
     };
   }, [recordedBlob]);
 
+  useEffect(() => {
+    if (recordingState !== "recording") return undefined;
+    const timer = window.setInterval(() => setRecordingSeconds((seconds) => seconds + 1), 1000);
+    return () => window.clearInterval(timer);
+  }, [recordingState]);
+
+  useEffect(() => {
+    if (
+      !capturing
+      || backgroundMode === "original"
+      || !cameraStreamRef.current
+      || segmenterRef.current
+      || segmenterLoadRef.current
+    ) return undefined;
+
+    const generation = captureGenerationRef.current;
+    let loading;
+    loading = createSegmenter()
+      .then((segmenter) => {
+        if (generation !== captureGenerationRef.current || !cameraStreamRef.current) {
+          segmenter.close();
+          return;
+        }
+        segmenterRef.current = segmenter;
+        setSegmentationReady(true);
+      })
+      .catch((segmentError) => {
+        if (
+          generation !== captureGenerationRef.current
+          || !cameraStreamRef.current
+          || settingsRef.current.backgroundMode === "original"
+        ) return;
+        segmentationFailedRef.current = true;
+        setSegmentationReady(false);
+        setBackgroundMode("original");
+        setStudioNotice(`${segmentError.message} Continuing with the original camera background.`);
+      })
+      .finally(() => {
+        if (segmenterLoadRef.current === loading) segmenterLoadRef.current = null;
+      });
+    segmenterLoadRef.current = loading;
+    return undefined;
+  }, [backgroundMode, capturing]);
+
   const cleanupCapture = () => {
+    captureGenerationRef.current += 1;
+    setSegmentationReady(false);
     if (animationRef.current) cancelAnimationFrame(animationRef.current);
     animationRef.current = 0;
     [screenStreamRef.current, cameraStreamRef.current, micStreamRef.current, mixedStreamRef.current]
@@ -280,6 +333,7 @@ export default function WebinarStudio({ onClose, onVideoReady }) {
     audioContextRef.current = null;
     if (segmenterRef.current) segmenterRef.current.close();
     segmenterRef.current = null;
+    setSegmentationReady(false);
     if (screenVideoRef.current) screenVideoRef.current.srcObject = null;
     if (cameraVideoRef.current) cameraVideoRef.current.srcObject = null;
     setCapturing(false);
@@ -321,6 +375,7 @@ export default function WebinarStudio({ onClose, onVideoReady }) {
     setStarting(true);
     setError("");
     setStudioNotice("");
+    captureGenerationRef.current += 1;
     let display = null;
     let camera = null;
     let microphone = null;
@@ -359,14 +414,6 @@ export default function WebinarStudio({ onClose, onVideoReady }) {
       canvas.height = Math.round(sourceHeight * scale);
 
       segmentationFailedRef.current = false;
-      if (camera && backgroundMode !== "original") {
-        try {
-          segmenterRef.current = await createSegmenter();
-        } catch (segmentError) {
-          setBackgroundMode("original");
-          setStudioNotice(`${segmentError.message} Continuing with the original camera background.`);
-        }
-      }
 
       const audioTracks = [
         ...(display.getAudioTracks() || []),
@@ -456,10 +503,10 @@ export default function WebinarStudio({ onClose, onVideoReady }) {
           const cameraWidth = cameraVideo.videoWidth || cameraVideo.width;
           const cameraHeight = cameraVideo.videoHeight || cameraVideo.height;
           let cameraCrop = null;
+          let maskUpdated = false;
 
           if (settings.backgroundMode !== "original" && segmenterRef.current && !segmentationFailedRef.current) {
             try {
-              let maskUpdated = false;
               segmenterRef.current.segmentForVideo(cameraVideo, timestamp, (result) => {
                 try {
                   maskUpdated = Boolean(result.categoryMask && createMask(result.categoryMask));
@@ -467,13 +514,17 @@ export default function WebinarStudio({ onClose, onVideoReady }) {
                   result.close();
                 }
               });
-              if (!maskUpdated) throw new Error("the person mask was ambiguous or missing");
             } catch (segmentError) {
               failSegmentation(segmentError.message || "the model returned an invalid mask");
             }
           }
 
-          if (settings.backgroundMode === "original" || !segmenterRef.current || segmentationFailedRef.current) {
+          if (
+            settings.backgroundMode === "original"
+            || !segmenterRef.current
+            || segmentationFailedRef.current
+            || !maskUpdated
+          ) {
             cameraCrop = drawCover(cameraContext, cameraVideo, 0, 0, cameraCanvas.width, cameraCanvas.height);
           } else {
             const layered = frame.blurredCamera;
@@ -538,6 +589,21 @@ export default function WebinarStudio({ onClose, onVideoReady }) {
             context.stroke();
           }
         }
+        if (settings.watermark) {
+          const fontSize = Math.max(12, Math.round(canvas.width * 0.016));
+          const badgeWidth = Math.round(canvas.width * 0.235);
+          const badgeHeight = Math.round(fontSize * 2.25);
+          const x = canvas.width - badgeWidth - Math.round(canvas.width * 0.018);
+          const y = canvas.height - badgeHeight - Math.round(canvas.height * 0.025);
+          context.fillStyle = "rgba(11, 18, 22, 0.78)";
+          context.fillRect(x, y, badgeWidth, badgeHeight);
+          context.fillStyle = "#4ade80";
+          context.fillRect(x + Math.round(fontSize * 0.7), y + Math.round(fontSize * 0.65), Math.round(fontSize * 0.38), Math.round(fontSize * 0.75));
+          context.fillStyle = "#ffffff";
+          context.font = `700 ${fontSize}px sans-serif`;
+          context.textBaseline = "middle";
+          context.fillText("MARTHINGTON BMS", x + Math.round(fontSize * 1.35), y + badgeHeight / 2);
+        }
         animationRef.current = requestAnimationFrame(draw);
       };
       animationRef.current = requestAnimationFrame(draw);
@@ -546,6 +612,7 @@ export default function WebinarStudio({ onClose, onVideoReady }) {
       setRecordedBlob(null);
       setRecordingState("ready");
     } catch (captureError) {
+      captureGenerationRef.current += 1;
       [display, camera, microphone].filter(Boolean).forEach((stream) => stream.getTracks().forEach((track) => track.stop()));
       if (screenVideoRef.current) screenVideoRef.current.srcObject = null;
       if (cameraVideoRef.current) cameraVideoRef.current.srcObject = null;
@@ -579,6 +646,7 @@ export default function WebinarStudio({ onClose, onVideoReady }) {
     }
     recorderRef.current = recorder;
     chunksRef.current = [];
+    setRecordingSeconds(0);
     recorder.addEventListener("dataavailable", (event) => {
       if (event.data?.size) chunksRef.current.push(event.data);
     });
@@ -749,8 +817,8 @@ export default function WebinarStudio({ onClose, onVideoReady }) {
   const currentPipGeometry = clampPipGeometry(pipGeometry, getCanvasAspect(), pipShape);
 
   return (
-    <div className="fixed inset-0 z-[90] flex items-start justify-center overflow-y-auto bg-slate-950/80 p-3 sm:p-6">
-      <section className="my-4 w-full max-w-6xl overflow-hidden rounded-2xl bg-white shadow-2xl">
+    <div className={standalone ? "presentation-recorder-shell" : "fixed inset-0 z-[90] flex items-start justify-center overflow-y-auto bg-slate-950/80 p-3 sm:p-6"}>
+      <section className={`my-4 w-full ${standalone ? "max-w-7xl" : "max-w-6xl"} overflow-hidden rounded-2xl bg-white shadow-2xl`}>
         <header className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
           <div><h2 className="text-xl font-bold text-slate-950">Browser recording studio</h2><p className="mt-1 text-xs text-slate-500">Record your screen and camera for later playback; this is not a live broadcast.</p></div>
           <button type="button" onClick={onClose} aria-label="Close recording studio" className="rounded-lg p-2 text-slate-500 hover:bg-slate-100"><FiX /></button>
@@ -777,14 +845,15 @@ export default function WebinarStudio({ onClose, onVideoReady }) {
             )}
             <video ref={screenVideoRef} muted playsInline className="hidden" />
             <video ref={cameraVideoRef} muted playsInline className="hidden" />
-            <div className="flex flex-wrap gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {!capturing && !recordedBlob && <button type="button" disabled={!supported || starting} onClick={prepareCapture} className="inline-flex items-center gap-2 rounded-xl bg-emerald-700 px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50"><FiMonitor />{starting ? "Preparing capture…" : "Share screen and prepare"}</button>}
               {capturing && recordingState === "ready" && <button type="button" onClick={startRecording} className="inline-flex items-center gap-2 rounded-xl bg-rose-700 px-4 py-2.5 text-sm font-bold text-white"><span className="h-2 w-2 rounded-full bg-white" />Start recording</button>}
               {(isRecording || isPaused) && <button type="button" onClick={toggleRecording} className="inline-flex items-center gap-2 rounded-xl bg-amber-500 px-4 py-2.5 text-sm font-bold text-slate-950">{isRecording ? <><FiPause />Pause</> : <><FiPlay />Resume</>}</button>}
               {(capturing || isRecording || isPaused) && <button type="button" onClick={stopRecording} className="inline-flex items-center gap-2 rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-bold text-slate-700"><FiSquare />Stop</button>}
-              {recordedBlob && <button type="button" disabled={uploading} onClick={uploadRecording} className="inline-flex items-center gap-2 rounded-xl bg-emerald-700 px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50"><FiUpload />{uploading ? `Uploading ${uploadProgress}%` : "Save & upload to webinar"}</button>}
-              {recordedBlob && <button type="button" onClick={() => downloadRecordedVideo(recordedBlob)} className="inline-flex items-center gap-2 rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-bold text-slate-700 hover:bg-slate-50"><FiDownload />Download recording</button>}
-              {recordedBlob && <button type="button" onClick={() => { setRecordedBlob(null); setRecordingState("idle"); setError(""); }} className="rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-semibold text-slate-700">Discard and record again</button>}
+              {recordedBlob && !standalone && <button type="button" disabled={uploading} onClick={uploadRecording} className="inline-flex items-center gap-2 rounded-xl bg-emerald-700 px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50"><FiUpload />{uploading ? `Uploading ${uploadProgress}%` : "Save & upload to webinar"}</button>}
+              {recordedBlob && <button type="button" onClick={() => downloadRecordedVideo(recordedBlob)} className="inline-flex items-center gap-2 rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-bold text-slate-700 hover:bg-slate-50"><FiDownload />{standalone ? "Download Video (.webm/.mp4)" : "Download recording"}</button>}
+              {recordedBlob && <button type="button" onClick={() => { setRecordedBlob(null); setRecordingState("idle"); setRecordingSeconds(0); setError(""); }} className="rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-semibold text-slate-700">Discard and record again</button>}
+              {(isRecording || isPaused) && <span role="status" className={`inline-flex items-center gap-2 rounded-xl px-3 py-2.5 font-mono text-sm font-bold ${isRecording ? "bg-rose-50 text-rose-700" : "bg-amber-50 text-amber-800"}`}><span className="h-2 w-2 rounded-full bg-current" />{isPaused ? "PAUSED" : "REC"} {formatRecordingTime(recordingSeconds)}</span>}
             </div>
             {uploading && <progress className="h-2 w-full" value={uploadProgress} max="100" />}
             {recordedBlob && <p className="text-xs text-slate-500">Preview ready · {(recordedBlob.size / (1024 * 1024)).toFixed(1)} MB · {mimeType || recordedBlob.type || "browser format"}. Download a copy to edit offline; upload the finished MP4 or WebM from the webinar video picker.</p>}
@@ -804,7 +873,7 @@ export default function WebinarStudio({ onClose, onVideoReady }) {
 
             <div className="rounded-xl border border-slate-200 p-4">
               <h3 className="font-bold text-slate-900">Camera and background</h3>
-              <label className="mt-3 flex items-center gap-2 text-sm text-slate-700"><input type="checkbox" checked={cameraEnabled} onChange={(event) => setCameraEnabled(event.target.checked)} disabled={capturing || isRecording || isPaused} /><FiCamera />Include webcam picture-in-picture</label>
+              <label className="mt-3 flex items-center gap-2 text-sm text-slate-700"><input type="checkbox" checked={cameraEnabled} onChange={(event) => setCameraEnabled(event.target.checked)} disabled={capturing || isRecording || isPaused} /><FiCamera />Include webcam in composition</label>
               <label className="mt-2 flex items-center gap-2 text-sm text-slate-700"><input type="checkbox" checked={microphoneEnabled} onChange={(event) => setMicrophoneEnabled(event.target.checked)} disabled={capturing || isRecording || isPaused} />Include microphone</label>
               <label className="mt-3 flex items-center gap-2 text-sm text-slate-700"><input type="checkbox" checked={pictureInPicture} onChange={(event) => setPictureInPicture(event.target.checked)} disabled={!capturing} />Include presenter camera in composition</label>
               <fieldset className="mt-4 space-y-3 rounded-lg bg-slate-50 p-3">
@@ -880,8 +949,8 @@ export default function WebinarStudio({ onClose, onVideoReady }) {
                 {[["original", "Original"], ["blur", "Blur background"], ["virtual", "Virtual image"]].map(([value, label]) => <button key={value} type="button" disabled={!cameraEnabled || !capturing && starting} onClick={() => { segmentationFailedRef.current = false; setBackgroundMode(value); }} className={`rounded-lg border px-2 py-2 text-xs font-semibold ${backgroundMode === value ? "border-emerald-600 bg-emerald-50 text-emerald-900" : "border-slate-200 text-slate-600"}`}>{label}</button>)}
               </div>
               {backgroundMode === "virtual" && <label className="mt-3 block text-xs font-semibold text-slate-600">Choose virtual background<input type="file" accept="image/*" onChange={(event) => chooseBackground(event.target.files?.[0])} className="mt-1 block w-full text-xs" />{backgroundFile && <span className="mt-1 block font-normal">{backgroundFile}</span>}</label>}
-              <p className="mt-2 text-[11px] leading-4 text-slate-500">Background replacement is applied behind the presenter only. Ambiguous person masks fall back to the original camera.</p>
-              {capturing && backgroundMode !== "original" && !segmenterRef.current && <p className="mt-2 text-xs text-slate-500">Preparing background segmentation…</p>}
+              <p className="mt-2 text-[11px] leading-4 text-slate-500">Background effects are applied behind the presenter. If a frame has no usable person mask, that frame keeps the original camera while segmentation retries.</p>
+              {capturing && backgroundMode !== "original" && !segmentationReady && <p className="mt-2 text-xs text-slate-500">Preparing background segmentation…</p>}
             </div>
           </aside>
         </div>

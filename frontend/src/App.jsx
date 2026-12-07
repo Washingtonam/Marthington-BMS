@@ -17,6 +17,8 @@ import { ShopCartProvider } from "./context/ShopCartContext.jsx";
 // LAZY LOADED PAGES (Fixes Initialization Race)
 // ====================================
 const Landing = lazy(() => import("./pages/Landing.jsx"));
+const PublicPresentation = lazy(() => import("./pages/PublicPresentation.jsx"));
+const PresentationStudio = lazy(() => import("./pages/PresentationStudio.jsx"));
 const Pricing = lazy(() => import("./pages/Pricing.jsx"));
 const RemoteJobs = lazy(() => import("./pages/RemoteJobs.jsx"));
 const Shop = lazy(() => import("./pages/Shop.jsx"));
@@ -176,6 +178,14 @@ const PageLoader = () => (
 );
 
 const App = () => {
+  if (typeof window !== "undefined" && window.location.pathname.replace(/\/+$/, "") === "/studio") {
+    return (
+      <Suspense fallback={<PageLoader />}>
+        <PresentationStudio />
+      </Suspense>
+    );
+  }
+
   if (typeof window !== "undefined" && window.location.pathname.replace(/\/+$/, "") === "/pricing") {
     return (
       <Suspense fallback={<PageLoader />}>
@@ -193,7 +203,9 @@ const App = () => {
         <Suspense fallback={<PageLoader />}>
           <Routes>
             {/* LANDING */}
-            <Route path="/" element={<Landing />} />
+            <Route path="/" element={<PublicPresentation />} />
+            <Route path="/home" element={<Landing />} />
+            <Route path="/studio" element={<PresentationStudio />} />
             <Route path="/pricing" element={<Pricing />} />
             <Route path="/remote-jobs" element={<RemoteJobs />} />
             <Route path="/shop" element={<ShopLayout />}>

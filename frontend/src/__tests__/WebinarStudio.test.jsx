@@ -2,7 +2,7 @@
 
 import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import WebinarStudio, {
   clampPipGeometry,
   clampSplitRatio,
@@ -16,6 +16,15 @@ import WebinarStudio, {
 
 vi.mock("../api/webinars.js", () => ({
   uploadWebinarVideo: vi.fn(),
+}));
+
+const segmentationApi = vi.hoisted(() => ({
+  createFromOptions: vi.fn(),
+}));
+
+vi.mock("@mediapipe/tasks-vision", () => ({
+  FilesetResolver: { forVisionTasks: vi.fn(async () => ({})) },
+  ImageSegmenter: { createFromOptions: segmentationApi.createFromOptions },
 }));
 
 afterEach(() => {
@@ -48,6 +57,14 @@ describe("Webinar browser studio", () => {
 
   it("rejects incomplete category masks so the camera can safely remain unsegmented", () => {
     expect(createValidatedPersonMask(new Uint8Array(100), 10, 10, 1)).toBeNull();
+  });
+
+  it("accepts foreground masks with additional non-person categories", () => {
+    const labels = new Uint8Array([0, 1, 2, 1]);
+    const mask = createValidatedPersonMask(labels, 2, 2, 1);
+
+    expect(Array.from(mask.data).filter((_value, index) => index % 4 === 3))
+      .toEqual([0, 255, 0, 255]);
   });
 
   it("clamps normalized camera geometry and preserves its shape while moving and resizing", () => {
@@ -104,5 +121,57 @@ describe("Webinar browser studio", () => {
     const prepareButton = await screen.findByRole("button", { name: /Share screen and prepare/ });
     expect(prepareButton.disabled).toBe(true);
     expect(screen.getByText(/Record your screen and camera for later playback/)).toBeTruthy();
+  });
+
+  it("loads segmentation when blur is selected after capture has started", async () => {
+    const makeStream = (track) => ({
+      getTracks: () => [track],
+      getVideoTracks: () => track.kind === "video" ? [track] : [],
+      getAudioTracks: () => track.kind === "audio" ? [track] : [],
+    });
+    const screenTrack = {
+      kind: "video",
+      getSettings: () => ({ width: 1280, height: 720 }),
+      addEventListener: vi.fn(),
+      stop: vi.fn(),
+    };
+    const cameraTrack = { kind: "video", stop: vi.fn() };
+    const microphoneTrack = { kind: "audio", stop: vi.fn() };
+    const mediaDevicesDescriptor = Object.getOwnPropertyDescriptor(navigator, "mediaDevices");
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: {
+        getDisplayMedia: vi.fn(async () => makeStream(screenTrack)),
+        getUserMedia: vi.fn(async ({ video }) => makeStream(video ? cameraTrack : microphoneTrack)),
+      },
+    });
+    vi.stubGlobal("MediaRecorder", class MediaRecorder {
+      static isTypeSupported() { return true; }
+    });
+    vi.stubGlobal("MediaStream", class MediaStream {
+      constructor(tracks) { this.tracks = tracks; }
+      getTracks() { return this.tracks; }
+    });
+    vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
+    vi.spyOn(window, "requestAnimationFrame").mockReturnValue(1);
+    vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {});
+    const segmenter = { close: vi.fn(), getLabels: () => ["background", "person"] };
+    segmentationApi.createFromOptions.mockResolvedValue(segmenter);
+
+    try {
+      render(<WebinarStudio onClose={vi.fn()} onVideoReady={vi.fn()} />);
+      fireEvent.click(await screen.findByRole("button", { name: /Share screen and prepare/ }));
+      fireEvent.click(await screen.findByRole("button", { name: "Blur background" }));
+
+      await waitFor(() => expect(segmentationApi.createFromOptions).toHaveBeenCalled());
+      await waitFor(() => expect(screen.queryByText(/Preparing background segmentation/)).toBeNull());
+    } finally {
+      cleanup();
+      if (mediaDevicesDescriptor) {
+        Object.defineProperty(navigator, "mediaDevices", mediaDevicesDescriptor);
+      } else {
+        delete navigator.mediaDevices;
+      }
+    }
   });
 });
