@@ -443,32 +443,28 @@ export function OnboardingProvider({ children }) {
     if (activeTour && activeTour.pageKey !== currentPage) setActiveTour(null);
 
     const currentProgress = progressRef.current;
+    if (currentProgress.flowStatus === "skipped") return;
     if (currentProgress.flowStatus === "in_progress" && currentProgress.flowStep === currentPage) {
       begin(currentPage, currentPage === "dashboard" ? "initial" : "flow");
       return;
     }
-    if (currentProgress.completedTours.includes(currentPage)) return;
-
-    if (currentPage === "dashboard" && currentProgress.flowStatus === "not_started") {
-      commitProgress({ flowStatus: "in_progress", flowStep: "dashboard" });
-      begin("dashboard", "initial");
-      return;
-    }
-    begin(currentPage, "contextual");
   }, [activeTour, begin, commitProgress, currentPage, location.key, ready]);
 
   const closeTour = useCallback((skip = false) => {
     if (!activeTour) return;
     const { pageKey, mode } = activeTour;
+    if (skip) {
+      commitProgress({
+        completedTours: [...new Set([...progressRef.current.completedTours, pageKey])],
+        flowStatus: "skipped",
+        flowStep: "skipped"
+      });
+      setActiveTour(null);
+      return;
+    }
     if (mode === "initial") {
       markTourComplete("dashboard");
       startFlowAt("products");
-      return;
-    }
-    if (mode === "flow" && skip) {
-      markTourComplete(pageKey);
-      commitProgress({ flowStatus: "skipped" });
-      setActiveTour(null);
       return;
     }
     markTourComplete(pageKey);

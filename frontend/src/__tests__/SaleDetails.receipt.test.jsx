@@ -19,6 +19,8 @@ describe("sale receipt seller title", () => {
   afterEach(() => {
     cleanup();
     request.mockReset();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
   it.each([
@@ -123,5 +125,40 @@ describe("sale receipt seller title", () => {
     expect(await screen.findByText("Bank transfer")).toBeTruthy();
     expect(screen.getByText(/TRX-9/)).toBeTruthy();
     expect(screen.getByText("Cash")).toBeTruthy();
+  });
+
+  it("auto-opens printing as soon as the receipt has loaded", async () => {
+    request.mockResolvedValue({
+      receiptId: "RCP-AUTO",
+      createdAt: "2026-01-01T12:00:00.000Z",
+      createdBy: { name: "Amina", role: "owner" },
+      business: { name: "Northwind" },
+      items: [],
+      totalAmount: 0
+    });
+    const printWindow = {
+      document: { write: vi.fn(), close: vi.fn() }
+    };
+    vi.spyOn(window, "open").mockReturnValue(printWindow);
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
+      callback(0);
+      return 1;
+    });
+    vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {});
+
+    render(
+      <MemoryRouter initialEntries={[{
+        pathname: "/app/sales/sale-auto",
+        state: { autoPrint: true }
+      }]}>
+        <Routes>
+          <Route path="/app/sales/:id" element={<SaleDetails />} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText("Owner")).toBeTruthy();
+    expect(window.open).toHaveBeenCalledOnce();
+    expect(printWindow.document.write.mock.calls[0][0]).toContain("Print Receipt - RCP-AUTO");
   });
 });

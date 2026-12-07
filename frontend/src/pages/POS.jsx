@@ -82,14 +82,18 @@ const POS = () => {
   // STATE MANAGEMENT
   // ====================================
   const [products, setProducts] = useState([]);
+  const [searchedProducts, setSearchedProducts] = useState([]);
   const [services, setServices] = useState([]);
   const [customers, setCustomers] = useState([]);
   const [cart, setCart] = useState([]);
   const [loading, setLoading] = useState(true);
   const [processing, setProcessing] = useState(false);
   const [upgradeMsg, setUpgradeMsg] = useState("");
+  const [productSearchError, setProductSearchError] = useState("");
   const [posLimitNotice, setPosLimitNotice] = useState("");
   const [hasMoreProducts, setHasMoreProducts] = useState(false);
+  const [productsPage, setProductsPage] = useState(1);
+  const [loadingMoreProducts, setLoadingMoreProducts] = useState(false);
   const [search, setSearch] = useState("");
   const [productSort, setProductSort] = useState("added");
   const [activeTab, setActiveTab] = useState("products");
@@ -324,11 +328,12 @@ const POS = () => {
     const loadData = async () => {
       setLoading(true);
       try {
-        const prodRes = await request("/products?limit=5000&view=pos");
+        const prodRes = await request("/products?limit=100&view=pos");
         const cleanProducts = Array.isArray(prodRes)
           ? prodRes
           : (prodRes?.products || prodRes?.data?.products || []);
         setProducts(cleanProducts);
+        setProductsPage(1);
         const pagination = prodRes?.pagination || prodRes?.data?.pagination;
         setHasMoreProducts(Boolean(pagination?.hasNextPage));
       } catch (err) {
@@ -362,6 +367,60 @@ const POS = () => {
     };
     loadData();
   }, [isPro]);
+
+  useEffect(() => {
+    const keyword = search.trim();
+    if (!keyword) {
+      setSearchedProducts([]);
+      setProductSearchError("");
+      return undefined;
+    }
+
+    let active = true;
+    const timer = window.setTimeout(async () => {
+      try {
+        const result = await request(`/products?limit=100&view=pos&search=${encodeURIComponent(keyword)}`);
+        if (!active) return;
+        const results = Array.isArray(result)
+          ? result
+          : (result?.products || result?.data?.products || []);
+        setSearchedProducts(results);
+        setProductSearchError("");
+      } catch (err) {
+        if (!active) return;
+        console.error("Could not search POS products", err);
+        setProductSearchError(err.message || "Could not search products. Try again.");
+      }
+    }, 250);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [search]);
+
+  const loadMoreProducts = async () => {
+    if (!isPro || loadingMoreProducts || !hasMoreProducts) return;
+    setLoadingMoreProducts(true);
+    try {
+      const nextPage = productsPage + 1;
+      const result = await request(`/products?limit=100&view=pos&page=${nextPage}`);
+      const nextProducts = Array.isArray(result)
+        ? result
+        : (result?.products || result?.data?.products || []);
+      setProducts((current) => {
+        const knownIds = new Set(current.map((product) => product._id));
+        return [...current, ...nextProducts.filter((product) => !knownIds.has(product._id))];
+      });
+      setProductsPage(nextPage);
+      const pagination = result?.pagination || result?.data?.pagination;
+      setHasMoreProducts(Boolean(pagination?.hasNextPage));
+    } catch (err) {
+      console.error("Could not load more POS products", err);
+      setUpgradeMsg(err.message || "Could not load more products. Try again.");
+    } finally {
+      setLoadingMoreProducts(false);
+    }
+  };
 
 useEffect(() => {
   const loadBranchInventory = async () => {
@@ -414,7 +473,8 @@ useEffect(() => {
 
     // When a branch is selected, only show products that have been
     // imported into that branch. If none exist, show an empty list.
-    let source = products;
+    const productMap = new Map([...products, ...searchedProducts].map((product) => [product._id, product]));
+    let source = [...productMap.values()];
     if (selectedBranch) {
       const allowed = new Set((branchInventory || []).map((it) => it?.product?._id).filter(Boolean));
       if (allowed.size > 0) {
@@ -439,7 +499,7 @@ useEffect(() => {
         sensitivity: "base"
       })
     );
-  }, [products, search, selectedBranch, branchInventory, productSort]);
+  }, [products, searchedProducts, search, selectedBranch, branchInventory, productSort]);
 
   useEffect(() => {
     if (isPro || selectedBranch || !search.trim() || filteredProducts.length > 0 || !hasMoreProducts) return;
@@ -664,7 +724,7 @@ useEffect(() => {
     }
   };
 
-  if (loading) return <div className="p-10 text-center font-bold text-blue-600 animate-pulse">Initializing POS System...</div>;
+  if (loading && products.length === 0) return <div className="p-10 text-center font-bold text-blue-600 animate-pulse" role="status">Loading POS products…</div>;
 
   return (
     <div className="flex min-h-[calc(100vh-2rem)] flex-col gap-4 bg-gray-50 p-2 pb-24 lg:grid lg:grid-cols-[minmax(0,1fr)_400px] lg:items-start lg:p-4 dark:bg-slate-950">
@@ -794,6 +854,17 @@ useEffect(() => {
             })
           )}
         </div>
+        {productSearchError && <p className="rounded-xl bg-rose-50 px-3 py-2 text-sm text-rose-800" role="alert">{productSearchError}</p>}
+        {activeTab === "products" && isPro && hasMoreProducts && (
+          <button
+            type="button"
+            onClick={loadMoreProducts}
+            disabled={loadingMoreProducts}
+            className="w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+          >
+            {loadingMoreProducts ? "Loading more products…" : "Load more products"}
+          </button>
+        )}
       </div>
 
       {/* RIGHT COLUMN: CART */}

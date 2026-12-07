@@ -1735,14 +1735,19 @@ label input:focus {
 .auth-panel {
   display: grid;
   place-items: center;
-  padding: 24px;
-  background: #f4f7f4;
+  padding: clamp(20px, 4vw, 48px);
+  background: linear-gradient(145deg, #f8fafc 0%, #edf5f1 100%);
 }
 
 .auth-form {
   display: grid;
   width: min(100%, 420px);
   gap: 16px;
+  padding: clamp(22px, 3vw, 36px);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  border-radius: 24px;
+  background: #fff;
+  box-shadow: 0 24px 70px rgba(15, 23, 42, 0.1);
 }
 
 .auth-form h2 {
@@ -1753,6 +1758,17 @@ label input:focus {
 .auth-form p {
   margin: 4px 0 0;
   max-width: 480px;
+}
+
+.auth-form .auth-privacy-note {
+  margin-top: 10px;
+  color: #64748b;
+  font-size: 0.78rem;
+  line-height: 1.5;
+}
+
+.auth-form .input-with-icon .input-field {
+  padding-right: 44px;
 }
 
 .auth-switch {

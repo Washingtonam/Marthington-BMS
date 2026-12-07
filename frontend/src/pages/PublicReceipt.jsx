@@ -1,4 +1,4 @@
-import { useEffect, useState, useMemo, useRef } from "react";
+import React, { useEffect, useState, useMemo, useRef } from "react";
 import { useParams } from "react-router-dom";
 import request from "../api/client.js";
 import { formatCurrency } from "../utils/formatters.js";
@@ -7,18 +7,29 @@ import { getSalePaymentBreakdown, PAYMENT_METHOD_LABELS } from "../utils/salePay
 const PublicReceipt = () => {
   const { id } = useParams();
   const [sale, setSale] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
   const receiptRef = useRef();
 
   useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setError("");
+    setSale(null);
     const load = async () => {
       try {
         const data = await request(`/sales/public/${id}`);
-        setSale(data);
+        if (active) setSale(data);
       } catch (err) {
-        console.error(err);
+        if (active) setError(err.message || "Could not load this receipt. Please try again.");
+      } finally {
+        if (active) setLoading(false);
       }
     };
     load();
+    return () => {
+      active = false;
+    };
   }, [id]);
 
   const shareLink = useMemo(() => {
@@ -48,7 +59,8 @@ const PublicReceipt = () => {
     window.print();
   };
 
-  if (!sale) return <div className="p-6">Loading...</div>;
+  if (loading) return <div className="p-6" role="status">Loading receipt…</div>;
+  if (error || !sale) return <div className="p-6 text-rose-700" role="alert">{error || "This receipt could not be found."}</div>;
 
   const business = sale.business || {};
   const receiptBranding = business.brandSettings || {};

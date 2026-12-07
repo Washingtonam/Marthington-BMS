@@ -1,6 +1,5 @@
 import React, { useEffect, useState, useRef } from "react";
 import { useParams, useNavigate, useLocation } from "react-router-dom";
-import html2canvas from "html2canvas";
 import request from "../api/client.js";
 import { useAuth } from "../context/AuthContext.jsx";
 import { formatCurrency } from "../utils/formatters.js";
@@ -24,6 +23,7 @@ const SaleDetails = () => {
   const auth = useAuth();
   const user = auth?.user;
   const receiptRef = useRef();
+  const autoPrintStartedRef = useRef(false);
 
   const [sale, setSale] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -37,6 +37,7 @@ const SaleDetails = () => {
   // =====================================
   useEffect(() => {
     const fetchSaleData = async () => {
+      autoPrintStartedRef.current = false;
       try {
         setLoading(true);
         const data = await request(`/sales/${id}`);
@@ -46,12 +47,6 @@ const SaleDetails = () => {
             ? [index, toDateTimeLocal(item.serviceStartedAt || data.createdAt)]
             : null)
           .filter(Boolean)));
-
-        if (location.state?.autoPrint) {
-          setTimeout(() => {
-            handlePrint();
-          }, 700);
-        }
 
         // Auto-trigger WhatsApp if coming from a fresh sale
         if (location.state?.autoSend && location.state?.phone) {
@@ -135,6 +130,7 @@ const SaleDetails = () => {
       const element = receiptRef.current;
       if (!element) return;
 
+      const { default: html2canvas } = await import("html2canvas");
       const canvas = await html2canvas(element, {
         scale: 3, // High quality but balanced file size
         useCORS: true,
@@ -156,6 +152,10 @@ const SaleDetails = () => {
   const handlePrint = () => {
     const content = receiptRef.current?.innerHTML;
     const printWindow = window.open("", "_blank", "width=800,height=900");
+    if (!printWindow) {
+      setStatusMsg({ type: "error", text: "Allow pop-ups to print or save this receipt." });
+      return;
+    }
     
     // Collect all active styles
     let styles = "";
@@ -225,6 +225,13 @@ const SaleDetails = () => {
     `);
     printWindow.document.close();
   };
+
+  useEffect(() => {
+    if (!sale || !location.state?.autoPrint || autoPrintStartedRef.current) return undefined;
+    autoPrintStartedRef.current = true;
+    const frame = requestAnimationFrame(handlePrint);
+    return () => cancelAnimationFrame(frame);
+  }, [location.state, sale]);
 
   // =====================================
   // RENDER HELPERS

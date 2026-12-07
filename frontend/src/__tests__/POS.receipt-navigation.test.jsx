@@ -33,7 +33,7 @@ vi.mock("../context/AuthContext.jsx", () => ({
 
 vi.mock("../api/client.js", () => ({
   default: vi.fn((path) => {
-    if (path === "/products?limit=5000&view=pos") {
+    if (path === "/products?limit=100&view=pos") {
       return Promise.resolve([
         { _id: "p1", name: "Laptop", category: "Tech", sellingPrice: 2500, stock: 10 },
         { _id: "p2", name: "Apple", category: "Tech", sellingPrice: 1200, stock: 8 },
@@ -71,7 +71,19 @@ describe("POS checkout", () => {
   beforeEach(() => {
     cleanup();
     mockNavigate.mockReset();
-    request.mockClear();
+    request.mockReset().mockImplementation((path) => {
+      if (path === "/products?limit=100&view=pos") {
+        return Promise.resolve([
+          { _id: "p1", name: "Laptop", category: "Tech", sellingPrice: 2500, stock: 10 },
+          { _id: "p2", name: "Apple", category: "Tech", sellingPrice: 1200, stock: 8 },
+          { _id: "p3", name: "Keyboard", category: "Tech", sellingPrice: 800, stock: 12 }
+        ]);
+      }
+      if (path === "/sales") {
+        return Promise.resolve({ sale: { _id: "sale-1", receiptId: "RCP-100" } });
+      }
+      return Promise.resolve([]);
+    });
     getServices.mockReset();
     getServices.mockResolvedValue([]);
   });
@@ -92,6 +104,61 @@ describe("POS checkout", () => {
 
     fireEvent.change(sortProducts, { target: { value: "added" } });
     expect(productNames()).toEqual(["Laptop", "Apple", "Keyboard"]);
+  });
+
+  it("renders the first POS page and fetches additional products only when requested", async () => {
+    request.mockImplementation((path) => {
+      if (path === "/products?limit=100&view=pos") {
+        return Promise.resolve({
+          products: [{ _id: "p1", name: "Laptop", sellingPrice: 2500, stock: 10 }],
+          pagination: { hasNextPage: true }
+        });
+      }
+      if (path === "/products?limit=100&view=pos&page=2") {
+        return Promise.resolve({
+          products: [{ _id: "p4", name: "Monitor", sellingPrice: 1800, stock: 4 }],
+          pagination: { hasNextPage: false }
+        });
+      }
+      return Promise.resolve([]);
+    });
+
+    render(<POS />);
+    expect(await screen.findByText("Laptop")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Load more products" })).toBeTruthy();
+    expect(request).toHaveBeenCalledWith("/products?limit=100&view=pos");
+
+    fireEvent.click(screen.getByRole("button", { name: "Load more products" }));
+    expect(await screen.findByText("Monitor")).toBeTruthy();
+    expect(request).toHaveBeenCalledWith("/products?limit=100&view=pos&page=2");
+    expect(screen.queryByRole("button", { name: "Load more products" })).toBeNull();
+  });
+
+  it("searches the server so products outside the first page remain discoverable", async () => {
+    request.mockImplementation((path) => {
+      if (path === "/products?limit=100&view=pos") {
+        return Promise.resolve({
+          products: [{ _id: "p1", name: "Laptop", sellingPrice: 2500, stock: 10 }],
+          pagination: { hasNextPage: true }
+        });
+      }
+      if (path === "/products?limit=100&view=pos&search=rare") {
+        return Promise.resolve({
+          products: [{ _id: "p200", name: "Rare item", sellingPrice: 20, stock: 3 }],
+          pagination: { hasNextPage: false }
+        });
+      }
+      return Promise.resolve([]);
+    });
+
+    render(<POS />);
+    expect(await screen.findByText("Laptop")).toBeTruthy();
+    fireEvent.change(screen.getByPlaceholderText("Search products or services..."), {
+      target: { value: "rare" }
+    });
+
+    await waitFor(() => expect(request).toHaveBeenCalledWith("/products?limit=100&view=pos&search=rare"));
+    expect(await screen.findByText("Rare Item")).toBeTruthy();
   });
 
   it("navigates to the receipt page with a print trigger after confirming the cart", async () => {

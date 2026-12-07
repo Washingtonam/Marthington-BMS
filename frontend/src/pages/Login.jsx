@@ -19,6 +19,7 @@ const Login = () => {
   const [form, setForm] = useState({ email: "", password: "" });
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [emailVisible, setEmailVisible] = useState(false);
 
   const { login, isAuthenticated, user } = useAuth();
   const navigate = useNavigate();
@@ -76,7 +77,7 @@ const Login = () => {
           <Link to="/" className="inline-flex min-h-10 items-center self-start rounded-lg px-2 text-sm font-semibold text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900">
             <span aria-hidden="true" className="mr-2">←</span> Back to home
           </Link>
-          <img src="/logo-icon.png" className="auth-icon logo-small" />
+          <img src="/logo-icon.png" className="auth-icon logo-small" alt="Marthington BMS" />
 
           <div>
             <h2 className="welcome">Welcome back</h2>
@@ -85,6 +86,7 @@ const Login = () => {
                 ? "Local video demo: sign in with the demo account email and any non-empty password."
                 : "Use your owner or staff account."}
             </p>
+            <p id="login-email-privacy" className="auth-privacy-note">Email display is hidden while you type. You can reveal it at any time.</p>
           </div>
 
           {notice && <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{notice}</div>}
@@ -99,14 +101,27 @@ const Login = () => {
 
           <label className="field">
             Email
-            <input
-              name="email"
-              type="email"
-              value={form.email}
-              onChange={handleChange}
-              placeholder="you@business.com"
-              className="input-field"
-            />
+            <div className="input-with-icon">
+              <input
+                name="email"
+                type="email"
+                value={form.email}
+                onChange={handleChange}
+                placeholder="you@business.com"
+                className="input-field pr-10"
+                style={{ WebkitTextSecurity: emailVisible ? "none" : "disc" }}
+                aria-describedby="login-email-privacy"
+              />
+              <button
+                type="button"
+                className="password-toggle"
+                onClick={() => setEmailVisible((visible) => !visible)}
+                aria-label={emailVisible ? "Hide email address" : "Show email address"}
+                aria-pressed={emailVisible}
+              >
+                {emailVisible ? <FiEyeOff aria-hidden="true" /> : <FiEye aria-hidden="true" />}
+              </button>
+            </div>
           </label>
 
           <label className="field relative">

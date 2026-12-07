@@ -238,7 +238,7 @@ const getProducts = async (req, res) => {
     });
   } catch (err) {
     console.error("GET PRODUCTS ERROR:", err);
-    return res.status(200).json({ success: true, data: [] });
+    return res.status(500).json({ message: "Could not load products." });
   }
 };
 

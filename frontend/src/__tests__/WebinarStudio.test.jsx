@@ -160,11 +160,29 @@ describe("Webinar browser studio", () => {
 
     try {
       render(<WebinarStudio onClose={vi.fn()} onVideoReady={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText("Teleprompter script"), {
+      target: { value: "Opening remarks\nSecond line" }
+    });
       fireEvent.click(await screen.findByRole("button", { name: /Share screen and prepare/ }));
       fireEvent.click(await screen.findByRole("button", { name: "Blur background" }));
 
       await waitFor(() => expect(segmentationApi.createFromOptions).toHaveBeenCalled());
       await waitFor(() => expect(screen.queryByText(/Preparing background segmentation/)).toBeNull());
+    const overlay = await screen.findByRole("region", { name: "Teleprompter overlay" });
+    expect(document.querySelector("canvas").contains(overlay)).toBe(false);
+    expect(screen.getByRole("button", { name: "Start teleprompter" }).disabled).toBe(false);
+
+    fireEvent.change(screen.getByLabelText("Teleprompter speed"), { target: { value: "72" } });
+    fireEvent.change(screen.getByLabelText("Teleprompter font size"), { target: { value: "38" } });
+    fireEvent.change(screen.getByLabelText("Teleprompter transparency"), { target: { value: "60" } });
+    expect(overlay.style.fontSize).toBe("38px");
+    expect(overlay.style.backgroundColor).toBe("rgba(15, 23, 42, 0.6)");
+
+    fireEvent.click(screen.getByRole("button", { name: "Start teleprompter" }));
+    expect(screen.getByRole("button", { name: "Pause teleprompter" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Pause teleprompter" }));
+    expect(screen.getByRole("button", { name: "Start teleprompter" })).toBeTruthy();
+    expect(screen.getByText(/PowerPoint.*no connection/s)).toBeTruthy();
     } finally {
       cleanup();
       if (mediaDevicesDescriptor) {

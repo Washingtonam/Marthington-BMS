@@ -4,6 +4,7 @@ import Icon from "../components/Icon.jsx";
 import LocationFields from "../components/LocationFields.jsx";
 import { trackAffiliateClick } from "../api/affiliates.js";
 import { useAuth } from "../context/AuthContext.jsx";
+import { FiEye, FiEyeOff } from "react-icons/fi";
 
 const industryOptions = [
   {
@@ -47,6 +48,7 @@ const Register = () => {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [refCode, setRefCode] = useState("");
+  const [emailVisible, setEmailVisible] = useState(false);
 
   const { register } = useAuth();
   const location = useLocation();
@@ -141,6 +143,7 @@ const Register = () => {
           <div>
             <h2>Start your workspace</h2>
             <p>Business, owner, and workspace are created together.</p>
+            <p id="register-email-privacy" className="auth-privacy-note">Email display is hidden while you type. You can reveal it at any time.</p>
           </div>
 
           {error ? <div className="form-error">{error}</div> : null}
@@ -204,14 +207,27 @@ const Register = () => {
           {/* ACCOUNT */}
           <label>
             Email
-            <input
-              name="email"
-              type="email"
-              value={form.email}
-              onChange={handleChange}
-              placeholder="owner@business.com"
-              className="input-field"
-            />
+            <div className="input-with-icon">
+              <input
+                name="email"
+                type="email"
+                value={form.email}
+                onChange={handleChange}
+                placeholder="owner@business.com"
+                className="input-field pr-10"
+                style={{ WebkitTextSecurity: emailVisible ? "none" : "disc" }}
+                aria-describedby="register-email-privacy"
+              />
+              <button
+                type="button"
+                className="password-toggle"
+                onClick={() => setEmailVisible((visible) => !visible)}
+                aria-label={emailVisible ? "Hide email address" : "Show email address"}
+                aria-pressed={emailVisible}
+              >
+                {emailVisible ? <FiEyeOff aria-hidden="true" /> : <FiEye aria-hidden="true" />}
+              </button>
+            </div>
           </label>
 
           <label>

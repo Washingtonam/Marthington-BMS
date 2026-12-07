@@ -204,6 +204,7 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
   const previewUrlRef = useRef("");
   const settingsRef = useRef({});
   const pipDragRef = useRef(null);
+  const teleprompterScrollRef = useRef(null);
   const segmentationFailedRef = useRef(false);
   const segmenterLoadRef = useRef(null);
   const captureGenerationRef = useRef(0);
@@ -230,6 +231,11 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
   const [uploadProgress, setUploadProgress] = useState(0);
   const [error, setError] = useState("");
   const [studioNotice, setStudioNotice] = useState("");
+  const [teleprompterScript, setTeleprompterScript] = useState("");
+  const [teleprompterPlaying, setTeleprompterPlaying] = useState(false);
+  const [teleprompterSpeed, setTeleprompterSpeed] = useState(36);
+  const [teleprompterFontSize, setTeleprompterFontSize] = useState(28);
+  const [teleprompterOpacity, setTeleprompterOpacity] = useState(80);
   const [compatibility, setCompatibility] = useState({
     screen: false,
     camera: false,
@@ -274,6 +280,32 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
     const timer = window.setInterval(() => setRecordingSeconds((seconds) => seconds + 1), 1000);
     return () => window.clearInterval(timer);
   }, [recordingState]);
+
+  useEffect(() => {
+    if (!capturing && teleprompterPlaying) {
+      setTeleprompterPlaying(false);
+      return undefined;
+    }
+    if (!capturing || !teleprompterPlaying || !teleprompterScript.trim()) return undefined;
+
+    let frame = 0;
+    let previousTimestamp = 0;
+    const scroll = (timestamp) => {
+      const element = teleprompterScrollRef.current;
+      if (!element) return;
+      if (previousTimestamp) {
+        element.scrollTop += ((timestamp - previousTimestamp) / 1000) * teleprompterSpeed;
+        if (element.scrollTop + element.clientHeight >= element.scrollHeight) {
+          setTeleprompterPlaying(false);
+          return;
+        }
+      }
+      previousTimestamp = timestamp;
+      frame = requestAnimationFrame(scroll);
+    };
+    frame = requestAnimationFrame(scroll);
+    return () => cancelAnimationFrame(frame);
+  }, [capturing, teleprompterPlaying, teleprompterScript, teleprompterSpeed]);
 
   useEffect(() => {
     if (
@@ -828,20 +860,40 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
             {recordedBlob ? (
               <video ref={recordedVideoRef} controls playsInline className="w-full rounded-xl bg-black" aria-label="Recording preview" />
             ) : (
-              <canvas
-                ref={canvasRef}
-                width="1280"
-                height="720"
-                tabIndex={0}
-                onPointerDown={handleCanvasPointerDown}
-                onPointerMove={handleCanvasPointerMove}
-                onPointerUp={handleCanvasPointerEnd}
-                onPointerCancel={handleCanvasPointerEnd}
-                onKeyDown={handleCanvasKeyDown}
-                style={{ touchAction: "none" }}
-                className="w-full rounded-xl bg-slate-950 focus:outline focus:outline-2 focus:outline-emerald-600"
-                aria-label="Recording composition preview. Drag the camera to move it; drag its lower-right corner to resize. Use arrow keys to move and Shift plus left or right to resize."
-              />
+              <div className="relative">
+                <canvas
+                  ref={canvasRef}
+                  width="1280"
+                  height="720"
+                  tabIndex={0}
+                  onPointerDown={handleCanvasPointerDown}
+                  onPointerMove={handleCanvasPointerMove}
+                  onPointerUp={handleCanvasPointerEnd}
+                  onPointerCancel={handleCanvasPointerEnd}
+                  onKeyDown={handleCanvasKeyDown}
+                  style={{ touchAction: "none" }}
+                  className="w-full rounded-xl bg-slate-950 focus:outline focus:outline-2 focus:outline-emerald-600"
+                  aria-label="Recording composition preview. Drag the camera to move it; drag its lower-right corner to resize. Use arrow keys to move and Shift plus left or right to resize."
+                />
+                {capturing && teleprompterScript.trim() && (
+                  <div
+                    className="pointer-events-none absolute inset-x-4 top-4 max-h-[55%] overflow-hidden rounded-xl px-4 py-3 text-white shadow-xl sm:inset-x-8 sm:top-8 sm:px-6 sm:py-4"
+                    style={{
+                      backgroundColor: `rgba(15, 23, 42, ${teleprompterOpacity / 100})`,
+                      fontSize: `${teleprompterFontSize}px`
+                    }}
+                    role="region"
+                    aria-label="Teleprompter overlay"
+                  >
+                    <div
+                      ref={teleprompterScrollRef}
+                      className="max-h-[inherit] overflow-hidden whitespace-pre-wrap text-center font-semibold leading-relaxed"
+                    >
+                      {teleprompterScript}
+                    </div>
+                  </div>
+                )}
+              </div>
             )}
             <video ref={screenVideoRef} muted playsInline className="hidden" />
             <video ref={cameraVideoRef} muted playsInline className="hidden" />
@@ -869,6 +921,67 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
                 <li className="flex justify-between gap-2"><span>MediaRecorder</span><span>{compatibility.recorder ? mimeType || "Browser default" : "Unavailable"}</span></li>
               </ul>
               <p className="mt-3 rounded-lg bg-amber-50 p-3 text-xs leading-5 text-amber-900">Your browser will ask you to choose a screen/window. Enable shared audio in that picker if your browser offers it. Camera and microphone access are requested separately.</p>
+            </div>
+
+            <div className="rounded-xl border border-slate-200 p-4">
+              <h3 className="font-bold text-slate-900">Teleprompter</h3>
+              <label className="mt-3 block text-xs font-semibold text-slate-600">
+                Script
+                <textarea
+                  aria-label="Teleprompter script"
+                  value={teleprompterScript}
+                  onChange={(event) => {
+                    setTeleprompterScript(event.target.value);
+                    if (teleprompterScrollRef.current) teleprompterScrollRef.current.scrollTop = 0;
+                  }}
+                  rows={5}
+                  placeholder="Paste or type your script here"
+                  className="mt-1 block w-full resize-y rounded-lg border border-slate-300 bg-white p-2 text-sm"
+                />
+              </label>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  disabled={!capturing || !teleprompterScript.trim()}
+                  onClick={() => {
+                    if (!teleprompterPlaying && teleprompterScrollRef.current
+                      && teleprompterScrollRef.current.scrollTop + teleprompterScrollRef.current.clientHeight
+                        >= teleprompterScrollRef.current.scrollHeight) {
+                      teleprompterScrollRef.current.scrollTop = 0;
+                    }
+                    setTeleprompterPlaying((playing) => !playing);
+                  }}
+                  className="inline-flex items-center gap-2 rounded-lg bg-emerald-700 px-3 py-2 text-sm font-bold text-white disabled:opacity-50"
+                  aria-label={teleprompterPlaying ? "Pause teleprompter" : "Start teleprompter"}
+                >
+                  {teleprompterPlaying ? <><FiPause />Pause</> : <><FiPlay />Start</>}
+                </button>
+              </div>
+              <label className="mt-3 block text-xs font-semibold text-slate-600">
+                Scroll speed
+                <input aria-label="Teleprompter speed" type="range" min="10" max="120" value={teleprompterSpeed} onChange={(event) => setTeleprompterSpeed(Number(event.target.value))} className="mt-1 w-full" />
+                <span className="font-normal">{teleprompterSpeed} px/s</span>
+              </label>
+              <label className="mt-3 block text-xs font-semibold text-slate-600">
+                Font size
+                <input aria-label="Teleprompter font size" type="range" min="18" max="48" value={teleprompterFontSize} onChange={(event) => setTeleprompterFontSize(Number(event.target.value))} className="mt-1 w-full" />
+                <span className="font-normal">{teleprompterFontSize}px</span>
+              </label>
+              <label className="mt-3 block text-xs font-semibold text-slate-600">
+                Background transparency
+                <input aria-label="Teleprompter transparency" type="range" min="20" max="100" value={teleprompterOpacity} onChange={(event) => setTeleprompterOpacity(Number(event.target.value))} className="mt-1 w-full" />
+                <span className="font-normal">{100 - teleprompterOpacity}% transparent</span>
+              </label>
+              <p className="mt-3 rounded-lg bg-amber-50 p-3 text-xs leading-5 text-amber-900">
+                This overlay is outside the recording canvas and is not composited by the studio. To keep it out of the saved video, share the presentation window, not this studio tab or your entire desktop.
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-slate-200 p-4">
+              <h3 className="font-bold text-slate-900">PowerPoint</h3>
+              <p className="mt-2 text-xs leading-5 text-slate-600">
+                This studio can capture a PowerPoint window, but it has no connection that can change slides in another app or match slides to script timing. Keep PowerPoint focused and use its own next/previous controls; automatic slide advance is unavailable here.
+              </p>
             </div>
 
             <div className="rounded-xl border border-slate-200 p-4">

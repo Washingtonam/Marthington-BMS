@@ -84,6 +84,18 @@ describe("workspace registration referral code", () => {
     })));
   });
 
+  it("allows registration users to hide or reveal the email while keeping email input semantics", () => {
+    render(<MemoryRouter><Register /></MemoryRouter>);
+
+    const email = screen.getByLabelText("Email");
+    expect(email.type).toBe("email");
+    fireEvent.change(email, { target: { value: "owner@example.com" } });
+    fireEvent.click(screen.getByRole("button", { name: "Show email address" }));
+
+    expect(email.value).toBe("owner@example.com");
+    expect(screen.getByRole("button", { name: "Hide email address" }).getAttribute("aria-pressed")).toBe("true");
+  });
+
   it("prefills a referral code from the hash-router registration URL", async () => {
     render(
       <MemoryRouter initialEntries={["/register?ref=HASHAGENT"]}>
@@ -130,6 +142,19 @@ describe("login route navigation", () => {
     render(<MemoryRouter><Login /></MemoryRouter>);
 
     expect(screen.getByRole("link", { name: "Back to home" }).getAttribute("href")).toBe("/");
+  });
+
+  it("allows login users to hide or reveal the email without changing its input type", () => {
+    mockUseAuth.mockReturnValue({ isAuthenticated: false, user: null, login: mockRegister });
+    render(<MemoryRouter><Login /></MemoryRouter>);
+
+    const email = screen.getByLabelText("Email");
+    expect(email.type).toBe("email");
+    fireEvent.change(email, { target: { value: "owner@example.com" } });
+    fireEvent.click(screen.getByRole("button", { name: "Show email address" }));
+
+    expect(email.value).toBe("owner@example.com");
+    expect(screen.getByRole("button", { name: "Hide email address" }).getAttribute("aria-pressed")).toBe("true");
   });
 
   const renderLogin = (role, initialEntry) => {
