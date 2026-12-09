@@ -33,6 +33,8 @@ describe("Admin layout navigation", () => {
     );
 
     expect(await screen.findByText("Super Admin")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /Partners/ }));
+    expect(screen.getByRole("link", { name: /Partner ledger/ })).toBeTruthy();
     fireEvent.click(screen.getByRole("link", { name: /Partner ledger/ }));
     expect(await screen.findByText("Agent ledger details")).toBeTruthy();
     expect(screen.getByRole("navigation", { name: "Super admin navigation" })).toBeTruthy();
@@ -41,6 +43,22 @@ describe("Admin layout navigation", () => {
     expect(await screen.findByText("Wild thoughts workspace")).toBeTruthy();
     fireEvent.click(screen.getByRole("link", { name: /Remote Jobs/ }));
     expect(await screen.findByText("Remote jobs workspace")).toBeTruthy();
+  });
+
+  it("expands and highlights Partners when a partner route is selected", async () => {
+    render(
+      <MemoryRouter initialEntries={["/admin/affiliate-network"]}>
+        <Routes>
+          <Route path="/admin" element={<AdminLayout />}>
+            <Route path="affiliate-network" element={<p>Partner commissions workspace</p>} />
+          </Route>
+        </Routes>
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText("Partner commissions workspace")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Partners/ }).getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByRole("link", { name: /Partner commissions/ }).getAttribute("aria-current")).toBe("page");
   });
 
   it("opens and closes the responsive sidebar from the hamburger controls", async () => {

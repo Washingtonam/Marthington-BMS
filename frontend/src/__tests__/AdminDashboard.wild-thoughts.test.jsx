@@ -17,7 +17,14 @@ afterEach(() => {
 describe("Super admin dashboard Wild Thoughts entry points", () => {
   it("shows a dashboard card and recent-thoughts panel", async () => {
     request.mockImplementation((path) => {
-      if (path === "/admin/overview") return Promise.resolve({ stats: {} });
+      if (path === "/admin/overview") {
+        return Promise.resolve({
+          stats: {
+            totalUsers: 12,
+            affiliateSummary: { currentRate: 20, totalEarned: 1000, paidPayouts: 500 }
+          }
+        });
+      }
       if (path === "/admin/wild-thoughts?limit=3") {
         return Promise.resolve({
           total: 1,
@@ -38,5 +45,11 @@ describe("Super admin dashboard Wild Thoughts entry points", () => {
     expect(await screen.findByRole("heading", { name: "Wild Thoughts" })).toBeTruthy();
     expect(await screen.findByText("Improve onboarding")).toBeTruthy();
     expect(screen.getByRole("link", { name: "Capture or update a thought" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Core Operations" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Partner & Growth" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: /Users/ }).getAttribute("href")).toBe("/admin/users");
+    expect(screen.getByRole("link", { name: /Webinars/ }).getAttribute("href")).toBe("/admin/webinars");
+    expect(screen.getByRole("link", { name: /Pending payouts/ }).getAttribute("href")).toBe("/admin/payouts");
+    expect(screen.getByText("20%")).toBeTruthy();
   });
 });

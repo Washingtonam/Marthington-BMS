@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { NavLink, Outlet, useNavigate } from "react-router-dom";
+import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
   FiActivity,
   FiBarChart2,
@@ -7,6 +7,7 @@ import {
   FiBriefcase,
   FiChevronLeft,
   FiChevronRight,
+  FiChevronDown,
   FiCreditCard,
   FiDollarSign,
   FiBookOpen,
@@ -35,10 +36,16 @@ const navigationGroups = [
       { to: "/admin/remote-jobs", label: "Remote Jobs", icon: FiRadio },
       { to: "/admin/webinars", label: "Webinars", icon: FiVideo },
       { to: "/admin/tenants", label: "Tenant directory", icon: FiBriefcase },
-      { to: "/admin/partner-management", label: "Partner lifecycle", icon: FiUsers },
-      { to: "/admin/partner-resources", label: "Partner resources", icon: FiBookOpen },
-      { to: "/admin/affiliate-network", label: "Partner commissions", icon: FiDollarSign },
-      { to: "/admin/affiliates", label: "Partner ledger", icon: FiDollarSign },
+      {
+        label: "Partners",
+        icon: FiUsers,
+        children: [
+          { to: "/admin/partner-management", label: "Partner lifecycle", icon: FiUsers },
+          { to: "/admin/partner-resources", label: "Partner resources", icon: FiBookOpen },
+          { to: "/admin/affiliate-network", label: "Partner commissions", icon: FiDollarSign },
+          { to: "/admin/affiliates", label: "Partner ledger", icon: FiDollarSign }
+        ]
+      },
       { to: "/admin/communications", label: "Communications", icon: FiMail },
       { to: "/admin/campaigns", label: "Campaigns", icon: FiFileText },
       { to: "/admin/wild-thoughts", label: "Wild Thoughts", icon: FiZap },
@@ -69,6 +76,7 @@ const navigationGroups = [
 
 const AdminLayout = () => {
   const { logout, user } = useAuth();
+  const { pathname } = useLocation();
   const navigate = useNavigate();
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [notifications, setNotifications] = useState([]);
@@ -76,6 +84,13 @@ const AdminLayout = () => {
   const [notificationError, setNotificationError] = useState("");
   const [mobileOpen, setMobileOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
+  const partnerNavigation = navigationGroups[0].items.find((item) => item.children);
+  const isPartnerRoute = partnerNavigation.children.some(({ to }) => pathname === to || pathname.startsWith(`${to}/`));
+  const [partnersOpen, setPartnersOpen] = useState(isPartnerRoute);
+
+  useEffect(() => {
+    if (isPartnerRoute) setPartnersOpen(true);
+  }, [isPartnerRoute]);
 
   const loadNotifications = useCallback(async () => {
     try {
@@ -140,19 +155,56 @@ const AdminLayout = () => {
             <section key={group.label}>
               {!collapsed && <h2 className="mb-2 px-3 text-[10px] font-bold uppercase tracking-[0.22em] text-slate-400">{group.label}</h2>}
               <div className="space-y-1">
-                {group.items.map(({ to, label, icon: Icon, end }) => (
-                  <NavLink
-                    key={to}
-                    to={to}
-                    end={end}
-                    onClick={closeMobileMenu}
-                    title={collapsed ? label : undefined}
-                    className={({ isActive }) => `flex items-center gap-3 rounded-xl border px-3 py-2.5 text-sm font-medium transition ${collapsed ? "lg:justify-center lg:px-0" : ""} ${isActive ? "border-emerald-200 bg-emerald-50 text-emerald-800 shadow-sm" : "border-transparent text-slate-600 hover:border-slate-200 hover:bg-slate-50 hover:text-slate-950"}`}
-                  >
-                    <Icon className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
-                    <span className={collapsed ? "lg:hidden" : ""}>{label}</span>
-                  </NavLink>
-                ))}
+                {group.items.map(({ to, label, icon: Icon, end, children }) => {
+                  if (children) {
+                    return (
+                      <div key={label}>
+                        <button
+                          type="button"
+                          aria-expanded={partnersOpen}
+                          aria-controls="partners-navigation-submenu"
+                          aria-current={isPartnerRoute ? "page" : undefined}
+                          onClick={() => setPartnersOpen((open) => !open)}
+                          title={collapsed ? label : undefined}
+                          className={`flex w-full items-center gap-3 rounded-xl border px-3 py-2.5 text-left text-sm font-medium transition ${collapsed ? "lg:justify-center lg:px-0" : ""} ${isPartnerRoute ? "border-emerald-200 bg-emerald-50 text-emerald-800 shadow-sm" : "border-transparent text-slate-600 hover:border-slate-200 hover:bg-slate-50 hover:text-slate-950"}`}
+                        >
+                          <Icon className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
+                          <span className={`flex-1 ${collapsed ? "lg:hidden" : ""}`}>{label}</span>
+                          <FiChevronDown className={`h-4 w-4 transition-transform ${partnersOpen ? "rotate-180" : ""} ${collapsed ? "lg:hidden" : ""}`} aria-hidden="true" />
+                        </button>
+                        {partnersOpen && (
+                          <div id="partners-navigation-submenu" className="ml-3 mt-1 space-y-1 border-l border-slate-200 pl-2">
+                            {children.map(({ to: childTo, label: childLabel, icon: ChildIcon }) => (
+                              <NavLink
+                                key={childTo}
+                                to={childTo}
+                                onClick={closeMobileMenu}
+                                title={collapsed ? childLabel : undefined}
+                                className={({ isActive }) => `flex items-center gap-3 rounded-xl border px-3 py-2.5 text-sm font-medium transition ${collapsed ? "lg:justify-center lg:px-0" : ""} ${isActive ? "border-emerald-200 bg-emerald-50 text-emerald-800 shadow-sm" : "border-transparent text-slate-600 hover:border-slate-200 hover:bg-slate-50 hover:text-slate-950"}`}
+                              >
+                                <ChildIcon className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
+                                <span className={collapsed ? "lg:hidden" : ""}>{childLabel}</span>
+                              </NavLink>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  }
+                  return (
+                    <NavLink
+                      key={to}
+                      to={to}
+                      end={end}
+                      onClick={closeMobileMenu}
+                      title={collapsed ? label : undefined}
+                      className={({ isActive }) => `flex items-center gap-3 rounded-xl border px-3 py-2.5 text-sm font-medium transition ${collapsed ? "lg:justify-center lg:px-0" : ""} ${isActive ? "border-emerald-200 bg-emerald-50 text-emerald-800 shadow-sm" : "border-transparent text-slate-600 hover:border-slate-200 hover:bg-slate-50 hover:text-slate-950"}`}
+                    >
+                      <Icon className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
+                      <span className={collapsed ? "lg:hidden" : ""}>{label}</span>
+                    </NavLink>
+                  );
+                })}
               </div>
             </section>
           ))}
