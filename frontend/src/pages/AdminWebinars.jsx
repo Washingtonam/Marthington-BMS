@@ -1,7 +1,6 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { FiCopy, FiEdit2, FiExternalLink, FiMail, FiPlus, FiSend, FiTrash2, FiUsers, FiVideo, FiX } from "react-icons/fi";
-import WebinarStudio from "../components/WebinarStudio.jsx";
 import {
   createWebinar,
   deleteWebinar,
@@ -99,7 +98,6 @@ export default function AdminWebinars() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [editorOpen, setEditorOpen] = useState(false);
-  const [studioOpen, setStudioOpen] = useState(false);
   const [editingId, setEditingId] = useState("");
   const [form, setForm] = useState(blankWebinar);
   const [slugEdited, setSlugEdited] = useState(false);
@@ -133,6 +131,7 @@ export default function AdminWebinars() {
   const [selectedTemplateId, setSelectedTemplateId] = useState("");
   const [templateName, setTemplateName] = useState("");
   const [activeTemplateStep, setActiveTemplateStep] = useState(0);
+  const studioWindowRef = useRef(null);
 
   const reload = async () => {
     setLoading(true);
@@ -149,6 +148,24 @@ export default function AdminWebinars() {
 
   useEffect(() => {
     reload();
+  }, []);
+
+  useEffect(() => {
+    const handleStudioMessage = (event) => {
+      if (event.origin !== window.location.origin || event.source !== studioWindowRef.current) return;
+      if (event.data?.type !== "marthington:studio-video-ready" || !event.data.uploaded?.videoUrl) return;
+
+      setForm((current) => ({
+        ...current,
+        videoUrl: event.data.uploaded.videoUrl,
+        videoDurationSec: event.data.uploaded.duration,
+      }));
+      setNotice("Studio recording uploaded and attached to the webinar.");
+      studioWindowRef.current = null;
+    };
+
+    window.addEventListener("message", handleStudioMessage);
+    return () => window.removeEventListener("message", handleStudioMessage);
   }, []);
 
   const shareUrl = useMemo(() => (slug) =>
@@ -209,6 +226,19 @@ export default function AdminWebinars() {
     } finally {
       setUploading(false);
     }
+  };
+
+  const openRecordingStudio = () => {
+    const studioWindow = window.open(
+      `${window.location.origin}/studio?attach=webinar-recording`,
+      "marthington-recording-studio",
+    );
+    if (!studioWindow) {
+      setError("The recording studio tab was blocked. Allow pop-ups and try again.");
+      return;
+    }
+    studioWindowRef.current = studioWindow;
+    studioWindow.focus();
   };
 
   const handleCoverUpload = async (file) => {
@@ -631,7 +661,7 @@ export default function AdminWebinars() {
               <div className="space-y-2 md:col-span-2">
                 <label className="block text-sm font-semibold text-slate-700">Webinar video (.mp4 or .webm)</label>
                 <input type="file" accept=".mp4,.webm,video/mp4,video/webm" disabled={uploading} onChange={(event) => handleUpload(event.target.files?.[0])} className="block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm file:mr-3 file:rounded-md file:border-0 file:bg-emerald-50 file:px-3 file:py-2 file:font-semibold file:text-emerald-800" />
-                <button type="button" onClick={() => setStudioOpen(true)} disabled={uploading} className="inline-flex items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50"><FiVideo />Record in browser studio</button>
+                <button type="button" onClick={openRecordingStudio} disabled={uploading} className="inline-flex items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50"><FiVideo />Open recording studio</button>
                 <p className="text-xs text-slate-500">The studio records a replay for later playback; it does not broadcast live.</p>
                 {uploading && <div><div className="mb-1 flex justify-between text-xs text-slate-600"><span>Uploading video…</span><span>{uploadProgress}%</span></div><progress className="h-2 w-full" value={uploadProgress} max="100" /></div>}
                 {form.videoUrl && <p className="break-all text-xs text-emerald-800">Video attached{form.videoDurationSec ? ` · ${Math.floor(form.videoDurationSec / 60)}:${String(Math.floor(form.videoDurationSec % 60)).padStart(2, "0")}` : ""}</p>}
@@ -839,19 +869,6 @@ export default function AdminWebinars() {
           </aside>
         </div>
       )}
-
-      {studioOpen && <WebinarStudio
-        onClose={() => setStudioOpen(false)}
-        onVideoReady={(uploaded) => {
-          setForm((current) => ({
-            ...current,
-            videoUrl: uploaded.videoUrl,
-            videoDurationSec: uploaded.duration,
-          }));
-          setStudioOpen(false);
-          setNotice("Studio recording uploaded and attached to the webinar.");
-        }}
-      />}
 
       {deleteTarget && <div className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/50 p-4"><div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl"><h2 className="text-lg font-bold">Delete this webinar?</h2><p className="mt-2 text-sm text-slate-600">Deleting “{deleteTarget.title}” also deletes its attendee records and questions. This cannot be undone.</p><div className="mt-5 flex justify-end gap-3"><button type="button" onClick={() => setDeleteTarget(null)} className="rounded-lg border border-slate-300 px-4 py-2 text-sm">Cancel</button><button type="button" onClick={confirmDelete} className="rounded-lg bg-rose-700 px-4 py-2 text-sm font-bold text-white">Delete webinar</button></div></div></div>}
     </section>

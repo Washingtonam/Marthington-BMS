@@ -16,6 +16,7 @@ export default defineConfig({
         manualChunks(id) {
           if (!id.includes('node_modules')) return;
 
+          if (id.includes('pptx-preview') || id.includes('/echarts/') || id.includes('/zrender/')) return 'pptx-vendor';
           if (id.includes('@mediapipe/tasks-vision')) return 'mediapipe-vision';
           if (id.includes('recharts')) return 'recharts-vendor';
           if (id.includes('react-router')) return 'router-vendor';

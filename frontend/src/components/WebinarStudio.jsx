@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { FiCamera, FiDownload, FiMonitor, FiPause, FiPlay, FiSquare, FiUpload, FiX } from "react-icons/fi";
+import { FiCamera, FiChevronLeft, FiChevronRight, FiDownload, FiMonitor, FiPause, FiPlay, FiSquare, FiUpload, FiX } from "react-icons/fi";
 import { uploadWebinarVideo } from "../api/webinars.js";
 
 const MODEL_URL = "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/1/selfie_segmenter.tflite";
@@ -205,6 +205,10 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
   const settingsRef = useRef({});
   const pipDragRef = useRef(null);
   const teleprompterScrollRef = useRef(null);
+  const pptxWrapperRef = useRef(null);
+  const pptxPreviewerRef = useRef(null);
+  const pptSlideCanvasRef = useRef(null);
+  const pptGenerationRef = useRef(0);
   const segmentationFailedRef = useRef(false);
   const segmenterLoadRef = useRef(null);
   const captureGenerationRef = useRef(0);
@@ -236,6 +240,15 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
   const [teleprompterSpeed, setTeleprompterSpeed] = useState(36);
   const [teleprompterFontSize, setTeleprompterFontSize] = useState(28);
   const [teleprompterOpacity, setTeleprompterOpacity] = useState(80);
+  const [teleprompterWidth, setTeleprompterWidth] = useState(70);
+  const [teleprompterHeight, setTeleprompterHeight] = useState(32);
+  const [powerPointSlideCount, setPowerPointSlideCount] = useState(0);
+  const [powerPointCurrentSlide, setPowerPointCurrentSlide] = useState(0);
+  const [powerPointLoading, setPowerPointLoading] = useState(false);
+  const [powerPointError, setPowerPointError] = useState("");
+  const [autoAdvance, setAutoAdvance] = useState(false);
+  const [slideDuration, setSlideDuration] = useState(30);
+  const [slideSecondsRemaining, setSlideSecondsRemaining] = useState(30);
   const [compatibility, setCompatibility] = useState({
     screen: false,
     camera: false,
@@ -246,6 +259,7 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
   settingsRef.current = {
     backgroundMode, pictureInPicture, cameraEnabled, layoutMode, pipGeometry,
     pipShape, splitRatio, presenterSide, stageFill, watermark: standalone,
+    presentationCanvas: pptSlideCanvasRef.current,
   };
 
   useEffect(() => {
@@ -306,6 +320,36 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
     frame = requestAnimationFrame(scroll);
     return () => cancelAnimationFrame(frame);
   }, [capturing, teleprompterPlaying, teleprompterScript, teleprompterSpeed]);
+
+  useEffect(() => {
+    if (!["recording", "paused"].includes(recordingState)) setAutoAdvance(false);
+  }, [recordingState]);
+
+  useEffect(() => {
+    if (!autoAdvance || recordingState !== "recording") return undefined;
+    const timer = window.setInterval(() => {
+      if (slideSecondsRemaining > 1) {
+        setSlideSecondsRemaining(slideSecondsRemaining - 1);
+      } else if (powerPointCurrentSlide >= powerPointSlideCount - 1) {
+        setAutoAdvance(false);
+        setSlideSecondsRemaining(slideDuration);
+      } else {
+        const nextSlide = powerPointCurrentSlide + 1;
+        showPowerPointSlide(nextSlide).then((rendered) => {
+          if (!rendered) setAutoAdvance(false);
+        });
+        setSlideSecondsRemaining(slideDuration);
+        if (nextSlide >= powerPointSlideCount - 1) setAutoAdvance(false);
+      }
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [autoAdvance, recordingState, powerPointCurrentSlide, powerPointSlideCount, slideDuration, slideSecondsRemaining]);
+
+  useEffect(() => () => {
+    pptGenerationRef.current += 1;
+    pptxPreviewerRef.current?.destroy();
+    pptxPreviewerRef.current = null;
+  }, []);
 
   useEffect(() => {
     if (
@@ -415,10 +459,13 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
       if (!compatibility.secure) {
         throw new Error("Screen and camera capture require HTTPS or localhost.");
       }
-      if (!compatibility.screen || !compatibility.recorder) {
+      const hasPowerPointSlide = Boolean(pptSlideCanvasRef.current);
+      if ((!compatibility.screen && !hasPowerPointSlide) || !compatibility.recorder) {
         throw new Error("This browser does not support screen capture or MediaRecorder.");
       }
-      display = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
+      if (!hasPowerPointSlide) {
+        display = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
+      }
       if (cameraEnabled) {
         if (!compatibility.camera) throw new Error("Camera capture is not supported by this browser.");
         camera = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
@@ -429,18 +476,20 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
       }
       const screenVideo = screenVideoRef.current;
       const cameraVideo = cameraVideoRef.current;
-      screenVideo.srcObject = display;
-      screenVideo.muted = true;
-      await screenVideo.play();
+      if (display) {
+        screenVideo.srcObject = display;
+        screenVideo.muted = true;
+        await screenVideo.play();
+      }
       if (camera && cameraVideo) {
         cameraVideo.srcObject = camera;
         cameraVideo.muted = true;
         await cameraVideo.play();
       }
       const canvas = canvasRef.current;
-      const trackSettings = display.getVideoTracks()[0]?.getSettings?.() || {};
-      const sourceWidth = Number(trackSettings.width) || 1280;
-      const sourceHeight = Number(trackSettings.height) || 720;
+      const trackSettings = display?.getVideoTracks()[0]?.getSettings?.() || {};
+      const sourceWidth = pptSlideCanvasRef.current?.width || Number(trackSettings.width) || 1280;
+      const sourceHeight = pptSlideCanvasRef.current?.height || Number(trackSettings.height) || 720;
       const scale = Math.min(1, 1920 / sourceWidth, 1080 / sourceHeight);
       canvas.width = Math.round(sourceWidth * scale);
       canvas.height = Math.round(sourceHeight * scale);
@@ -448,7 +497,7 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
       segmentationFailedRef.current = false;
 
       const audioTracks = [
-        ...(display.getAudioTracks() || []),
+        ...(display?.getAudioTracks() || []),
         ...(microphone?.getAudioTracks() || []),
       ];
       let mixedAudioTracks = [];
@@ -472,7 +521,7 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
       screenStreamRef.current = display;
       cameraStreamRef.current = camera;
       micStreamRef.current = microphone;
-      display.getVideoTracks()[0].addEventListener("ended", () => {
+      display?.getVideoTracks()[0]?.addEventListener("ended", () => {
         const recorder = recorderRef.current;
         if (recorder && recorder.state !== "inactive") recorder.stop();
         else cleanupCapture();
@@ -522,7 +571,14 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
             height: canvas.height,
           };
         }
-        drawContain(context, screenVideo, screenRect.x, screenRect.y, screenRect.width, screenRect.height);
+        drawContain(
+          context,
+          settings.presentationCanvas || screenVideo,
+          screenRect.x,
+          screenRect.y,
+          screenRect.width,
+          screenRect.height,
+        );
 
         if (showCamera) {
           if (!sideBySide) {
@@ -709,7 +765,94 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
     }
   };
 
+  const showPowerPointSlide = async (slideIndex) => {
+    const previewer = pptxPreviewerRef.current;
+    const generation = pptGenerationRef.current;
+    if (!previewer || slideIndex < 0 || slideIndex >= previewer.slideCount) return;
+
+    try {
+      previewer.renderSingleSlide(slideIndex);
+      await new Promise((resolve) => window.requestAnimationFrame(() => window.requestAnimationFrame(resolve)));
+      if (generation !== pptGenerationRef.current) return;
+
+      const slide = pptxWrapperRef.current?.querySelector(`.pptx-preview-slide-wrapper-${slideIndex}`);
+      if (!slide) throw new Error("The selected slide could not be rendered.");
+      const { default: html2canvas } = await import("html2canvas");
+      const slideCanvas = await html2canvas(slide, { backgroundColor: "#ffffff", logging: false, scale: 1 });
+      if (generation !== pptGenerationRef.current) return false;
+
+      pptSlideCanvasRef.current = slideCanvas;
+      setPowerPointCurrentSlide(slideIndex);
+      setPowerPointError("");
+      return true;
+    } catch (renderError) {
+      setPowerPointError(renderError.message || "Could not render this PowerPoint slide.");
+      return false;
+    }
+  };
+
+  const loadPowerPoint = async (file) => {
+    if (!file) return;
+    if (!/\.pptx$/i.test(file.name)) {
+      setPowerPointError("Choose a PowerPoint .pptx file. Legacy .ppt files are not supported.");
+      return;
+    }
+    if (file.size > 100 * 1024 * 1024) {
+      setPowerPointError("PowerPoint files must be smaller than 100 MB.");
+      return;
+    }
+
+    const generation = pptGenerationRef.current + 1;
+    pptGenerationRef.current = generation;
+    setPowerPointLoading(true);
+    setPowerPointError("");
+    setAutoAdvance(false);
+    setPowerPointSlideCount(0);
+    setPowerPointCurrentSlide(0);
+    pptSlideCanvasRef.current = null;
+    pptxPreviewerRef.current?.destroy();
+    pptxPreviewerRef.current = null;
+    if (pptxWrapperRef.current) pptxWrapperRef.current.replaceChildren();
+
+    try {
+      const { init } = await import("pptx-preview");
+      if (generation !== pptGenerationRef.current || !pptxWrapperRef.current) return;
+      const previewer = init(pptxWrapperRef.current, {
+        width: 960,
+        height: 540,
+        mode: "slide",
+      });
+      pptxPreviewerRef.current = previewer;
+      await previewer.preview(await file.arrayBuffer());
+      if (generation !== pptGenerationRef.current) return;
+      if (!previewer.slideCount) throw new Error("This PowerPoint file does not contain any slides.");
+
+      setPowerPointSlideCount(previewer.slideCount);
+      setSlideSecondsRemaining(slideDuration);
+      if (!await showPowerPointSlide(0)) throw new Error("The first PowerPoint slide could not be rendered.");
+    } catch (loadError) {
+      if (generation === pptGenerationRef.current) {
+        pptxPreviewerRef.current?.destroy();
+        pptxPreviewerRef.current = null;
+        setPowerPointSlideCount(0);
+        pptSlideCanvasRef.current = null;
+        setPowerPointError(loadError.message || "Could not open this PowerPoint file.");
+      }
+    } finally {
+      if (generation === pptGenerationRef.current) setPowerPointLoading(false);
+    }
+  };
+
+  const movePowerPointSlide = (direction) => {
+    const nextSlide = powerPointCurrentSlide + direction;
+    if (nextSlide < 0 || nextSlide >= powerPointSlideCount) return;
+    setSlideSecondsRemaining(slideDuration);
+    if (nextSlide >= powerPointSlideCount - 1) setAutoAdvance(false);
+    showPowerPointSlide(nextSlide);
+  };
+
   const stopRecording = () => {
+    setAutoAdvance(false);
     const recorder = recorderRef.current;
     if (recorder && recorder.state !== "inactive") {
       recorder.stop();
@@ -843,7 +986,8 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
     }
   };
 
-  const supported = compatibility.screen && compatibility.recorder && compatibility.secure;
+  const supported = compatibility.recorder && compatibility.secure
+    && (compatibility.screen || Boolean(pptSlideCanvasRef.current));
   const isRecording = recordingState === "recording";
   const isPaused = recordingState === "paused";
   const currentPipGeometry = clampPipGeometry(pipGeometry, getCanvasAspect(), pipShape);
@@ -852,7 +996,7 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
     <div className={standalone ? "presentation-recorder-shell" : "fixed inset-0 z-[90] flex items-start justify-center overflow-y-auto bg-slate-950/80 p-3 sm:p-6"}>
       <section className={`my-4 w-full ${standalone ? "max-w-7xl" : "max-w-6xl"} overflow-hidden rounded-2xl bg-white shadow-2xl`}>
         <header className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
-          <div><h2 className="text-xl font-bold text-slate-950">Browser recording studio</h2><p className="mt-1 text-xs text-slate-500">Record your screen and camera for later playback; this is not a live broadcast.</p></div>
+          <div><h2 className="text-xl font-bold text-slate-950">Recording studio</h2><p className="mt-1 text-xs text-slate-500">Record your presentation and camera for later playback; this is not a live broadcast.</p></div>
           <button type="button" onClick={onClose} aria-label="Close recording studio" className="rounded-lg p-2 text-slate-500 hover:bg-slate-100"><FiX /></button>
         </header>
         <div className="grid gap-5 p-5 lg:grid-cols-[minmax(0,1.35fr)_minmax(280px,0.65fr)]">
@@ -877,8 +1021,23 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
                 />
                 {capturing && teleprompterScript.trim() && (
                   <div
-                    className="pointer-events-none absolute inset-x-4 top-4 max-h-[55%] overflow-hidden rounded-xl px-4 py-3 text-white shadow-xl sm:inset-x-8 sm:top-8 sm:px-6 sm:py-4"
+                    onMouseUp={(event) => {
+                      const container = event.currentTarget.parentElement.getBoundingClientRect();
+                      const bounds = event.currentTarget.getBoundingClientRect();
+                      setTeleprompterWidth(Math.round((bounds.width / container.width) * 100));
+                      setTeleprompterHeight(Math.round((bounds.height / container.height) * 100));
+                    }}
+                    className="absolute top-[4%] overflow-auto rounded-xl px-4 py-3 text-white shadow-xl sm:px-6 sm:py-4"
                     style={{
+                      left: "50%",
+                      transform: "translateX(-50%)",
+                      width: `${teleprompterWidth}%`,
+                      height: `${teleprompterHeight}%`,
+                      minWidth: "28%",
+                      minHeight: "12%",
+                      maxWidth: "94%",
+                      maxHeight: "58%",
+                      resize: "both",
                       backgroundColor: `rgba(15, 23, 42, ${teleprompterOpacity / 100})`,
                       fontSize: `${teleprompterFontSize}px`
                     }}
@@ -887,7 +1046,7 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
                   >
                     <div
                       ref={teleprompterScrollRef}
-                      className="max-h-[inherit] overflow-hidden whitespace-pre-wrap text-center font-semibold leading-relaxed"
+                      className="h-full overflow-hidden whitespace-pre-wrap text-center font-semibold leading-relaxed"
                     >
                       {teleprompterScript}
                     </div>
@@ -898,11 +1057,11 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
             <video ref={screenVideoRef} muted playsInline className="hidden" />
             <video ref={cameraVideoRef} muted playsInline className="hidden" />
             <div className="flex flex-wrap items-center gap-2">
-              {!capturing && !recordedBlob && <button type="button" disabled={!supported || starting} onClick={prepareCapture} className="inline-flex items-center gap-2 rounded-xl bg-emerald-700 px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50"><FiMonitor />{starting ? "Preparing capture…" : "Share screen and prepare"}</button>}
+              {!capturing && !recordedBlob && <button type="button" disabled={!supported || starting} onClick={prepareCapture} className="inline-flex items-center gap-2 rounded-xl bg-emerald-700 px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50"><FiMonitor />{starting ? "Preparing capture…" : pptSlideCanvasRef.current ? "Prepare recording" : "Share screen and prepare"}</button>}
               {capturing && recordingState === "ready" && <button type="button" onClick={startRecording} className="inline-flex items-center gap-2 rounded-xl bg-rose-700 px-4 py-2.5 text-sm font-bold text-white"><span className="h-2 w-2 rounded-full bg-white" />Start recording</button>}
               {(isRecording || isPaused) && <button type="button" onClick={toggleRecording} className="inline-flex items-center gap-2 rounded-xl bg-amber-500 px-4 py-2.5 text-sm font-bold text-slate-950">{isRecording ? <><FiPause />Pause</> : <><FiPlay />Resume</>}</button>}
               {(capturing || isRecording || isPaused) && <button type="button" onClick={stopRecording} className="inline-flex items-center gap-2 rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-bold text-slate-700"><FiSquare />Stop</button>}
-              {recordedBlob && !standalone && <button type="button" disabled={uploading} onClick={uploadRecording} className="inline-flex items-center gap-2 rounded-xl bg-emerald-700 px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50"><FiUpload />{uploading ? `Uploading ${uploadProgress}%` : "Save & upload to webinar"}</button>}
+              {recordedBlob && (!standalone || window.opener) && <button type="button" disabled={uploading} onClick={uploadRecording} className="inline-flex items-center gap-2 rounded-xl bg-emerald-700 px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50"><FiUpload />{uploading ? `Uploading ${uploadProgress}%` : standalone ? "Upload recording" : "Save & upload to webinar"}</button>}
               {recordedBlob && <button type="button" onClick={() => downloadRecordedVideo(recordedBlob)} className="inline-flex items-center gap-2 rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-bold text-slate-700 hover:bg-slate-50"><FiDownload />{standalone ? "Download Video (.webm/.mp4)" : "Download recording"}</button>}
               {recordedBlob && <button type="button" onClick={() => { setRecordedBlob(null); setRecordingState("idle"); setRecordingSeconds(0); setError(""); }} className="rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-semibold text-slate-700">Discard and record again</button>}
               {(isRecording || isPaused) && <span role="status" className={`inline-flex items-center gap-2 rounded-xl px-3 py-2.5 font-mono text-sm font-bold ${isRecording ? "bg-rose-50 text-rose-700" : "bg-amber-50 text-amber-800"}`}><span className="h-2 w-2 rounded-full bg-current" />{isPaused ? "PAUSED" : "REC"} {formatRecordingTime(recordingSeconds)}</span>}
@@ -968,20 +1127,93 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
                 <span className="font-normal">{teleprompterFontSize}px</span>
               </label>
               <label className="mt-3 block text-xs font-semibold text-slate-600">
+                Overlay width
+                <input aria-label="Teleprompter overlay width" type="range" min="28" max="94" value={teleprompterWidth} onChange={(event) => setTeleprompterWidth(Number(event.target.value))} className="mt-1 w-full" />
+                <span className="font-normal">{teleprompterWidth}% of preview width</span>
+              </label>
+              <label className="mt-3 block text-xs font-semibold text-slate-600">
+                Overlay height
+                <input aria-label="Teleprompter overlay height" type="range" min="12" max="58" value={teleprompterHeight} onChange={(event) => setTeleprompterHeight(Number(event.target.value))} className="mt-1 w-full" />
+                <span className="font-normal">{teleprompterHeight}% of preview height</span>
+              </label>
+              <label className="mt-3 block text-xs font-semibold text-slate-600">
                 Background transparency
                 <input aria-label="Teleprompter transparency" type="range" min="20" max="100" value={teleprompterOpacity} onChange={(event) => setTeleprompterOpacity(Number(event.target.value))} className="mt-1 w-full" />
                 <span className="font-normal">{100 - teleprompterOpacity}% transparent</span>
               </label>
               <p className="mt-3 rounded-lg bg-amber-50 p-3 text-xs leading-5 text-amber-900">
-                This overlay is outside the recording canvas and is not composited by the studio. To keep it out of the saved video, share the presentation window, not this studio tab or your entire desktop.
+                The teleprompter is not part of the recording composition. With an uploaded PowerPoint, its slide is composited directly into the recording; otherwise, share the separate presentation window rather than this studio tab or your entire desktop.
               </p>
             </div>
 
             <div className="rounded-xl border border-slate-200 p-4">
               <h3 className="font-bold text-slate-900">PowerPoint</h3>
-              <p className="mt-2 text-xs leading-5 text-slate-600">
-                This studio can capture a PowerPoint window, but it has no connection that can change slides in another app or match slides to script timing. Keep PowerPoint focused and use its own next/previous controls; automatic slide advance is unavailable here.
-              </p>
+              <label className="mt-3 block text-xs font-semibold text-slate-600">
+                Upload PowerPoint (.pptx)
+                <input
+                  aria-label="Upload PowerPoint"
+                  type="file"
+                  accept=".pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation"
+                  disabled={capturing || powerPointLoading}
+                  onChange={(event) => loadPowerPoint(event.target.files?.[0])}
+                  className="mt-2 block w-full rounded-lg border border-slate-300 px-2 py-2 text-xs font-normal"
+                />
+              </label>
+              {powerPointLoading && <p role="status" className="mt-2 text-xs text-slate-500">Loading PowerPoint slides…</p>}
+              {powerPointError && <p role="alert" className="mt-2 text-xs text-rose-700">{powerPointError}</p>}
+              <div
+                ref={pptxWrapperRef}
+                className="pptx-preview-controls-hidden mt-3 max-h-[340px] overflow-auto rounded-lg bg-slate-950"
+                tabIndex={0}
+                aria-label="PowerPoint slide preview. Use left and right arrow keys to change slides."
+                onKeyDown={(event) => {
+                  if (event.key === "ArrowLeft") {
+                    event.preventDefault();
+                    movePowerPointSlide(-1);
+                  } else if (event.key === "ArrowRight") {
+                    event.preventDefault();
+                    movePowerPointSlide(1);
+                  }
+                }}
+              />
+              {powerPointSlideCount > 0 && (
+                <div className="mt-3 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <button type="button" aria-label="Previous slide" disabled={powerPointCurrentSlide === 0 || powerPointLoading} onClick={() => movePowerPointSlide(-1)} className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-2 text-sm font-bold disabled:opacity-40"><FiChevronLeft />Previous</button>
+                    <span role="status" aria-live="polite" className="text-xs font-semibold text-slate-600">Slide {powerPointCurrentSlide + 1} of {powerPointSlideCount}</span>
+                    <button type="button" aria-label="Next slide" disabled={powerPointCurrentSlide >= powerPointSlideCount - 1 || powerPointLoading} onClick={() => movePowerPointSlide(1)} className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-2 text-sm font-bold disabled:opacity-40">Next<FiChevronRight /></button>
+                  </div>
+                  <label className="block text-xs font-semibold text-slate-600">
+                    Seconds per slide
+                    <input
+                      aria-label="Seconds per slide"
+                      type="number"
+                      min="5"
+                      max="600"
+                      value={slideDuration}
+                      onChange={(event) => {
+                        const duration = Math.min(600, Math.max(5, Number(event.target.value) || 5));
+                        setSlideDuration(duration);
+                        setSlideSecondsRemaining(duration);
+                      }}
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    disabled={!isRecording || powerPointSlideCount < 2 || (!autoAdvance && powerPointCurrentSlide === powerPointSlideCount - 1)}
+                    onClick={() => {
+                      setSlideSecondsRemaining(slideDuration);
+                      setAutoAdvance((active) => !active);
+                    }}
+                    className="w-full rounded-lg bg-emerald-700 px-3 py-2 text-sm font-bold text-white disabled:opacity-50"
+                  >
+                    {autoAdvance ? `Pause timed slides (${slideSecondsRemaining}s)` : "Start timed slides"}
+                  </button>
+                  <p className="text-xs leading-5 text-slate-500">Timed slides run only while recording. They pause with the recording and stop when it ends or the final slide is reached. Uploaded slides are rendered as static images; PowerPoint animations and embedded media are not reproduced.</p>
+                </div>
+              )}
+              {powerPointSlideCount === 0 && !powerPointLoading && !powerPointError && <p className="mt-2 text-xs leading-5 text-slate-500">Upload a .pptx file to preview and control its slides here. Legacy .ppt files are not supported.</p>}
             </div>
 
             <div className="rounded-xl border border-slate-200 p-4">

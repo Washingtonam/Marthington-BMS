@@ -194,6 +194,14 @@ const App = () => {
     );
   }
 
+  if (typeof window !== "undefined" && window.location.pathname.replace(/\/+$/, "") === "/briefing") {
+    return (
+      <Suspense fallback={<PageLoader />}>
+        <PublicPresentation />
+      </Suspense>
+    );
+  }
+
   return (
     <HashRouter>
       <AuthProvider>
@@ -203,8 +211,9 @@ const App = () => {
         <Suspense fallback={<PageLoader />}>
           <Routes>
             {/* LANDING */}
-            <Route path="/" element={<PublicPresentation />} />
+            <Route path="/" element={<Landing />} />
             <Route path="/home" element={<Landing />} />
+            <Route path="/briefing" element={<PublicPresentation />} />
             <Route path="/studio" element={<PresentationStudio />} />
             <Route path="/pricing" element={<Pricing />} />
             <Route path="/remote-jobs" element={<RemoteJobs />} />

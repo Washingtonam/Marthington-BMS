@@ -26,7 +26,10 @@ const api = vi.hoisted(() => ({
 
 vi.mock("../api/webinars.js", () => api);
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 describe("Super Admin webinars", () => {
   beforeEach(() => {
@@ -69,7 +72,33 @@ describe("Super Admin webinars", () => {
     fireEvent.click(screen.getByRole("button", { name: "Create webinar" }));
     fireEvent.change(screen.getByLabelText("Title"), { target: { value: "New partner briefing" } });
     expect(screen.getByLabelText("URL slug").value).toBe("new-partner-briefing");
-    expect(screen.getByText("Record in browser studio")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Open recording studio" })).toBeTruthy();
+  });
+
+  it("opens the dedicated studio and attaches its uploaded recording to the open webinar form", async () => {
+    const studioWindow = { focus: vi.fn(), closed: false };
+    vi.spyOn(window, "open").mockReturnValue(studioWindow);
+    render(<MemoryRouter><AdminWebinars /></MemoryRouter>);
+    await screen.findByText("Partner onboarding");
+
+    fireEvent.click(screen.getByRole("button", { name: "Create webinar" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open recording studio" }));
+    expect(window.open).toHaveBeenCalledWith(
+      `${window.location.origin}/studio?attach=webinar-recording`,
+      "marthington-recording-studio",
+    );
+    expect(studioWindow.focus).toHaveBeenCalled();
+
+    const message = new Event("message");
+    Object.defineProperties(message, {
+      origin: { value: window.location.origin },
+      source: { value: studioWindow },
+      data: { value: { type: "marthington:studio-video-ready", uploaded: { videoUrl: "https://cdn.example/video.webm", duration: 75 } } },
+    });
+    window.dispatchEvent(message);
+
+    expect((await screen.findByRole("status")).textContent).toContain("Studio recording uploaded and attached to the webinar.");
+    expect(screen.getByText("Video attached · 1:15")).toBeTruthy();
   });
 
   it("refreshes the private attendee drawer with attendee messages", async () => {

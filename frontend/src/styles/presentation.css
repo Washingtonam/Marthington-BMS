@@ -751,7 +751,29 @@
 .presentation-recorder-shell {
   display: flex;
   justify-content: center;
-  padding: 18px 24px;
+  padding: 10px clamp(12px, 2vw, 28px);
+}
+
+.presentation-recorder-shell > section {
+  max-width: 1600px;
+  margin-top: 0;
+  margin-bottom: 0;
+}
+
+.pptx-preview-controls-hidden .pptx-preview-wrapper-next,
+.pptx-preview-controls-hidden .pptx-preview-wrapper-pre,
+.pptx-preview-controls-hidden .pptx-preview-pagination {
+  display: none !important;
+}
+
+.presentation-studio-notice {
+  width: min(100% - 32px, 1200px);
+  margin: 12px auto 0;
+  border-radius: 10px;
+  background: #dcfce7;
+  padding: 10px 14px;
+  color: #14532d;
+  font-size: 13px;
 }
 
 .presentation-studio-header {

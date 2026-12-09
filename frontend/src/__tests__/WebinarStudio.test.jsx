@@ -2,7 +2,7 @@
 
 import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import WebinarStudio, {
   clampPipGeometry,
   clampSplitRatio,
@@ -20,6 +20,19 @@ vi.mock("../api/webinars.js", () => ({
 
 const segmentationApi = vi.hoisted(() => ({
   createFromOptions: vi.fn(),
+}));
+
+const powerPointApi = vi.hoisted(() => ({
+  init: vi.fn(),
+  render: vi.fn(),
+}));
+
+vi.mock("pptx-preview", () => ({
+  init: powerPointApi.init,
+}));
+
+vi.mock("html2canvas", () => ({
+  default: powerPointApi.render,
 }));
 
 vi.mock("@mediapipe/tasks-vision", () => ({
@@ -120,7 +133,122 @@ describe("Webinar browser studio", () => {
     render(<WebinarStudio onClose={vi.fn()} onVideoReady={vi.fn()} />);
     const prepareButton = await screen.findByRole("button", { name: /Share screen and prepare/ });
     expect(prepareButton.disabled).toBe(true);
-    expect(screen.getByText(/Record your screen and camera for later playback/)).toBeTruthy();
+    expect(screen.getByText(/Record your presentation and camera for later playback/)).toBeTruthy();
+  });
+
+  it("rejects legacy PowerPoint files with a clear format message", async () => {
+    render(<WebinarStudio onClose={vi.fn()} onVideoReady={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText("Upload PowerPoint"), {
+      target: { files: [new File(["legacy"], "slides.ppt")] },
+    });
+
+    expect((await screen.findByRole("alert")).textContent).toMatch(/Legacy .ppt files are not supported/);
+  });
+
+  it("loads a PPTX preview, navigates slides, and enables recording without screen sharing", async () => {
+    let previewer;
+    powerPointApi.init.mockImplementation((container) => {
+      previewer = {
+        wrapper: container,
+        slideCount: 4,
+        currentIndex: -1,
+        preview: vi.fn(async () => previewer.renderSingleSlide(0)),
+        renderSingleSlide: vi.fn((index) => {
+          previewer.currentIndex = index;
+          const slide = document.createElement("div");
+          slide.className = `pptx-preview-slide-wrapper-${index}`;
+          container.replaceChildren(slide);
+        }),
+        destroy: vi.fn(),
+      };
+      return previewer;
+    });
+    powerPointApi.render.mockImplementation(async () => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 960;
+      canvas.height = 540;
+      return canvas;
+    });
+    vi.stubGlobal("MediaRecorder", class MediaRecorder {
+      static isTypeSupported() { return true; }
+      constructor() {
+        this.state = "inactive";
+        this.mimeType = "video/webm";
+        this.listeners = {};
+      }
+      addEventListener(type, listener) { this.listeners[type] = listener; }
+      start() { this.state = "recording"; }
+      pause() { this.state = "paused"; }
+      resume() { this.state = "recording"; }
+      stop() {
+        this.state = "inactive";
+        this.listeners.stop?.();
+      }
+    });
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
+      if (callback.name !== "draw") callback(0);
+      return 1;
+    });
+    const streamDescriptor = Object.getOwnPropertyDescriptor(window, "MediaStream");
+    const captureStreamDescriptor = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype, "captureStream");
+    vi.stubGlobal("MediaStream", class MediaStream {
+      constructor(tracks = []) { this.tracks = tracks; }
+      getTracks() { return this.tracks; }
+      getAudioTracks() { return this.tracks.filter((track) => track.kind === "audio"); }
+      getVideoTracks() { return this.tracks.filter((track) => track.kind === "video"); }
+    });
+    Object.defineProperty(HTMLCanvasElement.prototype, "captureStream", {
+      configurable: true,
+      value: () => ({ getVideoTracks: () => [{ kind: "video", stop: vi.fn() }] }),
+    });
+
+    render(<WebinarStudio onClose={vi.fn()} onVideoReady={vi.fn()} />);
+    const presentation = new File(["pptx"], "presentation.pptx");
+    Object.defineProperty(presentation, "arrayBuffer", {
+      value: vi.fn(async () => new ArrayBuffer(4)),
+    });
+    fireEvent.change(screen.getByLabelText("Upload PowerPoint"), {
+      target: { files: [presentation] },
+    });
+
+    expect(await screen.findByText("Slide 1 of 4")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Prepare recording" }).disabled).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Next slide" }));
+
+    expect(await screen.findByText("Slide 2 of 4")).toBeTruthy();
+    expect(previewer.renderSingleSlide).toHaveBeenLastCalledWith(1);
+    expect(screen.getByRole("button", { name: "Previous slide" }).disabled).toBe(false);
+    fireEvent.click(screen.getByLabelText("Include webcam in composition"));
+    fireEvent.click(screen.getByLabelText("Include microphone"));
+    fireEvent.click(screen.getByRole("button", { name: "Prepare recording" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Start recording" }));
+    fireEvent.change(screen.getByLabelText("Seconds per slide"), { target: { value: "5" } });
+    vi.useFakeTimers();
+    fireEvent.click(screen.getByRole("button", { name: /Start timed slides/ }));
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(screen.getByRole("button", { name: "Pause timed slides (4s)" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    expect(screen.getByRole("button", { name: "Pause timed slides (4s)" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Resume" }));
+    for (let second = 0; second < 4; second += 1) {
+      await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    }
+    expect(screen.getByText("Slide 3 of 4")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    expect(screen.getByText("Slide 3 of 4")).toBeTruthy();
+    if (streamDescriptor) {
+      Object.defineProperty(window, "MediaStream", streamDescriptor);
+    } else {
+      delete window.MediaStream;
+    }
+    if (captureStreamDescriptor) {
+      Object.defineProperty(HTMLCanvasElement.prototype, "captureStream", captureStreamDescriptor);
+    } else {
+      delete HTMLCanvasElement.prototype.captureStream;
+    }
   });
 
   it("loads segmentation when blur is selected after capture has started", async () => {
@@ -175,14 +303,18 @@ describe("Webinar browser studio", () => {
     fireEvent.change(screen.getByLabelText("Teleprompter speed"), { target: { value: "72" } });
     fireEvent.change(screen.getByLabelText("Teleprompter font size"), { target: { value: "38" } });
     fireEvent.change(screen.getByLabelText("Teleprompter transparency"), { target: { value: "60" } });
+    fireEvent.change(screen.getByLabelText("Teleprompter overlay width"), { target: { value: "82" } });
+    fireEvent.change(screen.getByLabelText("Teleprompter overlay height"), { target: { value: "45" } });
     expect(overlay.style.fontSize).toBe("38px");
     expect(overlay.style.backgroundColor).toBe("rgba(15, 23, 42, 0.6)");
+    expect(overlay.style.width).toBe("82%");
+    expect(overlay.style.height).toBe("45%");
 
     fireEvent.click(screen.getByRole("button", { name: "Start teleprompter" }));
     expect(screen.getByRole("button", { name: "Pause teleprompter" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Pause teleprompter" }));
     expect(screen.getByRole("button", { name: "Start teleprompter" })).toBeTruthy();
-    expect(screen.getByText(/PowerPoint.*no connection/s)).toBeTruthy();
+    expect(screen.getByText(/Upload a \.pptx file to preview and control its slides here/)).toBeTruthy();
     } finally {
       cleanup();
       if (mediaDevicesDescriptor) {

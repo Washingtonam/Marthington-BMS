@@ -156,7 +156,7 @@ export default function PublicPresentation() {
   return (
     <main className={`presentation-shell presentation-${theme}`}>
       <header className="presentation-header">
-        <a className="presentation-brand" href="/" aria-label="Marthington BMS briefing home">
+        <a className="presentation-brand" href="/" aria-label="Marthington BMS home">
           <img src="/logo-full.png" alt="Marthington" />
           <span className="presentation-brand-divider" />
           <span>BMS</span>
