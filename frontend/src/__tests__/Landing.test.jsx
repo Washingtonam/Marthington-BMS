@@ -29,6 +29,9 @@ describe("public landing page", () => {
       </MemoryRouter>
     );
 
+    expect(screen.getByText("⚡ Consolidated Multi-Sector Suite")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "The premium enterprise operating system for African Business Hubs." })).toBeTruthy();
+    expect(screen.getByText(/One unified workspace engineered for cross-channel sales management/)).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Marthington BMS" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Marthington Storefronts" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Marthington Partners Portal" })).toBeTruthy();
@@ -50,7 +53,7 @@ describe("public landing page", () => {
 
     const navItems = Array.from(screen.getByRole("navigation", { name: "Main navigation" }).querySelectorAll("a"))
       .map((link) => link.textContent.trim());
-    expect(navItems).toEqual(["Services", "Platform", "Team", "Pricing", "Partners", "Storefronts", "Login", "Start Free"]);
+    expect(navItems).toEqual(["Platform", "Team", "Partners", "Storefronts", "Login", "Deploy"]);
 
     const sectionIds = Array.from(document.querySelectorAll("#services, #platform, #team, #pricing, #partners"))
       .map((section) => section.id);
@@ -81,12 +84,12 @@ describe("public landing page", () => {
         <Landing />
       </MemoryRouter>
     );
-    const pricingSection = container.querySelector("#pricing");
-    pricingSection.scrollIntoView = vi.fn();
+    const platformSection = container.querySelector("#platform");
+    platformSection.scrollIntoView = vi.fn();
 
-    fireEvent.click(screen.getByRole("link", { name: "Pricing" }));
+    fireEvent.click(screen.getByRole("link", { name: "Platform" }));
 
-    expect(pricingSection.scrollIntoView).toHaveBeenCalledWith({ behavior: "smooth" });
+    expect(platformSection.scrollIntoView).toHaveBeenCalledWith({ behavior: "smooth" });
   });
 
   it("carries an optional referral code into workspace registration links", () => {
@@ -96,7 +99,7 @@ describe("public landing page", () => {
       </MemoryRouter>
     );
 
-    expect(screen.getAllByRole("link", { name: /Start Free|Start Free, Then Upgrade to Pro/ })
+    expect(screen.getAllByRole("link", { name: /Deploy Workspace|Deploy|Start Free, Then Upgrade to Pro/ })
       .every((link) => link.getAttribute("href") === "/register?ref=AGENT-42")).toBe(true);
   });
 });
