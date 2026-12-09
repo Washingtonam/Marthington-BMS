@@ -316,11 +316,17 @@ const Landing = () => {
           </div>
 
           <nav aria-label="Main navigation" className="flex items-center gap-0 sm:gap-5">
+            <a href="#services" onClick={scrollToSection} className="hidden text-sm font-semibold text-slate-600 transition-colors hover:text-slate-900 md:inline">
+              Services
+            </a>
             <a href="#platform" onClick={scrollToSection} className="hidden text-sm font-semibold text-slate-600 transition-colors hover:text-slate-900 md:inline">
               Platform
             </a>
             <a href="#team" onClick={scrollToSection} className="hidden text-sm font-semibold text-slate-600 transition-colors hover:text-slate-900 lg:inline">
               Team
+            </a>
+            <a href="#pricing" onClick={scrollToSection} className="hidden text-sm font-semibold text-slate-600 transition-colors hover:text-slate-900 md:inline">
+              Pricing
             </a>
             <a href="#partners" onClick={scrollToSection} className="inline px-1 text-[10px] font-semibold text-slate-600 transition-colors hover:text-slate-900 sm:px-0 sm:text-sm">
               Partners
@@ -332,7 +338,7 @@ const Landing = () => {
               Login
             </Link>
             <Link to={registerPath} className="inline-flex min-h-9 items-center justify-center rounded-xl bg-slate-900 px-2 py-2 text-[10px] font-semibold text-white shadow-sm transition-all duration-200 hover:bg-slate-800 sm:min-h-10 sm:px-4 sm:text-sm">
-              Deploy
+              Start Free
             </Link>
           </nav>
         </div>
@@ -347,18 +353,18 @@ const Landing = () => {
         <div className="mx-auto grid max-w-7xl items-center gap-16 lg:grid-cols-12">
           <div className="flex flex-col items-start lg:col-span-7">
             <div className="mb-6 inline-flex items-center gap-2 rounded-full border border-slate-100 bg-white/90 px-4 py-1.5 text-xs font-semibold uppercase tracking-[0.24em] text-emerald-600 shadow-sm backdrop-blur">
-              <span>⚡ Consolidated Multi-Sector Suite</span>
+              <span>⚡ Business management for Nigeria</span>
             </div>
 
             <h1 className="mb-6 text-4xl font-extrabold leading-[1.08] tracking-tight text-slate-900 md:text-6xl">
-              The premium enterprise operating system for
+              Business Management System for
               <span className="mt-1 block bg-gradient-to-r from-emerald-600 to-teal-600 bg-clip-text text-transparent">
-                African Business Hubs.
+                Nigerian Businesses.
               </span>
             </h1>
 
             <p className="mb-10 max-w-xl text-base leading-relaxed text-slate-500 md:text-lg">
-              One unified workspace engineered for cross-channel sales management, continuous inventory controls, automated analytics, and absolute administrative security.
+              Run sales, inventory, automated calculations, daily reports, staff controls, and multiple branches from one online system—built for Nigerian pharmacies, supermarkets, electronics shops, restaurants, and service businesses.
             </p>
 
             <div role="tablist" aria-label="Business sectors" className="mb-10 flex w-full max-w-md rounded-full border border-slate-200/70 bg-slate-100/80 p-1 shadow-inner">
@@ -382,7 +388,7 @@ const Landing = () => {
 
             <div className="flex w-full flex-wrap items-center gap-4">
               <Link to={registerPath} className="inline-flex items-center justify-center rounded-full bg-slate-900 px-7 py-4 text-sm font-semibold text-white shadow-sm transition-all duration-200 hover:bg-slate-800">
-                Deploy Workspace
+                Start Free
               </Link>
               <Link to="/affiliate-register" className="inline-flex items-center justify-center rounded-full border border-slate-200 bg-white/80 px-7 py-4 text-sm font-semibold text-slate-700 shadow-sm transition-all duration-200 hover:bg-slate-50">
                 Become a Partner
