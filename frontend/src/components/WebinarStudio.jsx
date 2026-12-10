@@ -79,6 +79,11 @@ export const clampSplitRatio = (ratio) => {
 
 export const SELFIE_PERSON_CATEGORY_INDEX = 1;
 
+export const getPersonCategoryIndex = (labels = []) => {
+  const personIndex = labels.findIndex((label) => label.trim().toLowerCase() === "person");
+  return personIndex >= 0 ? personIndex : SELFIE_PERSON_CATEGORY_INDEX;
+};
+
 export const createValidatedPersonMask = (labels, width, height, personLabel) => {
   if (!width || !height || labels.length !== width * height
     || !Number.isInteger(personLabel) || personLabel < 0) return null;
@@ -432,7 +437,11 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
   }, []);
 
   const createMask = (result) => {
-    const confidenceMask = result.confidenceMasks?.[SELFIE_PERSON_CATEGORY_INDEX];
+    const personCategoryIndex = getPersonCategoryIndex(segmenterRef.current?.getLabels?.() || []);
+    const confidenceMasks = result.confidenceMasks;
+    const confidenceMask = confidenceMasks?.[
+      confidenceMasks.length === 1 ? 0 : personCategoryIndex
+    ];
     const categoryMask = result.categoryMask;
     const mask = confidenceMask
       ? createValidatedPersonConfidenceMask(
@@ -445,7 +454,7 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
       categoryMask.getAsUint8Array(),
       categoryMask.width,
       categoryMask.height,
-      SELFIE_PERSON_CATEGORY_INDEX,
+      personCategoryIndex,
     ));
     if (!validatedMask) return false;
     const { width, height } = validatedMask;

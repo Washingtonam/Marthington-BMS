@@ -9,6 +9,7 @@ import WebinarStudio, {
   createValidatedPersonConfidenceMask,
   createValidatedPersonMask,
   downloadRecordedVideo,
+  getPersonCategoryIndex,
   getPipRect,
   movePipGeometry,
   resizePipGeometry,
@@ -58,6 +59,12 @@ describe("Webinar browser studio", () => {
 
     expect(mask.data[(5 * 10 + 5) * 4 + 3]).toBe(255);
     expect(mask.data[3]).toBe(0);
+  });
+
+  it("uses the model label order to find the person category", () => {
+    expect(getPersonCategoryIndex(["background", "person"])).toBe(1);
+    expect(getPersonCategoryIndex(["Person", "background"])).toBe(0);
+    expect(getPersonCategoryIndex([])).toBe(1);
   });
 
   it("rejects incomplete category masks so the camera can safely remain unsegmented", () => {
