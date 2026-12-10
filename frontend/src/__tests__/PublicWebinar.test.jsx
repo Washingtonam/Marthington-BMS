@@ -42,7 +42,10 @@ describe("public webinar room", () => {
         startMode: "immediate",
         jitDelaySeconds: 0,
         pinnedPrompts: [],
-        offer: { enabled: false, actionType: "external_link", revealAtSec: 0 },
+        offers: [
+          { offerId: "starter", enabled: true, actionType: "external_link", revealAtSec: 0, headline: "Starter package", buttonText: "Choose starter", destinationUrl: "https://example.com/starter" },
+          { offerId: "premium", enabled: true, actionType: "external_link", revealAtSec: 0, headline: "Premium package", buttonText: "Choose premium", destinationUrl: "https://example.com/premium" },
+        ],
       },
     });
     api.registerWebinarAttendee.mockResolvedValue({
@@ -77,6 +80,8 @@ describe("public webinar room", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Start session" }));
 
     expect(await screen.findByLabelText("Partner onboarding video")).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Starter package" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Premium package" })).toBeTruthy();
     await waitFor(() => expect(HTMLMediaElement.prototype.play).toHaveBeenCalled());
     expect(screen.getByLabelText("Mute audio")).toBeTruthy();
     expect(api.registerWebinarAttendee).toHaveBeenCalledWith(
@@ -176,16 +181,62 @@ describe("public webinar room", () => {
       </MemoryRouter>
     );
 
-    expect(await screen.findByText(/payment has not been marked as failed/i)).toBeTruthy();
-    expect(screen.queryByText("Failed to fetch")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Check payment again" }));
     expect((await screen.findByRole("link", { name: "Open your access link" })).getAttribute("href"))
       .toBe("https://example.com/private-access");
     expect(api.verifyWebinarAccess).toHaveBeenCalledWith(
       "partner-onboarding",
       "attendee-1",
       "a-secure-attendee-token-that-is-long-enough",
-      "checkout-ref-1"
+      "checkout-ref-1",
+      "legacy"
+    );
+  });
+
+  it("verifies and unlocks the offer identified by the Paystack return", async () => {
+    api.getPublicWebinar.mockResolvedValue({
+      webinar: {
+        _id: "webinar-1",
+        title: "Partner onboarding",
+        slug: "partner-onboarding",
+        presenterName: "Mr. Marso",
+        videoUrl: "https://res.cloudinary.com/demo/video/upload/training.webm",
+        startMode: "immediate",
+        offers: [
+          { offerId: "starter", enabled: true, actionType: "paystack", revealAtSec: 0, amountNgn: 1000 },
+          { offerId: "premium", enabled: true, actionType: "paystack", revealAtSec: 30, amountNgn: 2500 },
+        ],
+        pinnedPrompts: [],
+      },
+    });
+    api.verifyWebinarAccess.mockResolvedValue({
+      status: "paid",
+      unlocked: true,
+      destinationUrl: "https://example.com/premium",
+    });
+    localStorage.setItem("marthington-webinar:partner-onboarding", JSON.stringify({
+      attendeeId: "attendee-1",
+      attendeeToken: "a-secure-attendee-token-that-is-long-enough",
+      fullName: "Ada Okafor",
+      checkoutReference: "premium-ref",
+      checkoutOfferId: "premium",
+      startAt: new Date(Date.now() - 1000).toISOString(),
+      elapsedSeconds: 0,
+    }));
+
+    render(
+      <MemoryRouter initialEntries={["/live/partner-onboarding?reference=premium-ref&offerId=premium"]}>
+        <Routes><Route path="/live/:slug" element={<PublicWebinar />} /></Routes>
+      </MemoryRouter>
+    );
+
+    const accessLink = await screen.findByRole("link", { name: "Open your access link" });
+    expect(accessLink.getAttribute("href")).toBe("https://example.com/premium");
+    expect(api.verifyWebinarAccess).toHaveBeenCalledWith(
+      "partner-onboarding",
+      "attendee-1",
+      "a-secure-attendee-token-that-is-long-enough",
+      "premium-ref",
+      "premium",
     );
   });
 

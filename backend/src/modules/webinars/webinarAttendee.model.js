@@ -9,6 +9,17 @@ const messageSchema = new mongoose.Schema(
   { _id: true }
 );
 
+const offerPaymentSchema = new mongoose.Schema(
+  {
+    offerId: { type: String, required: true, trim: true },
+    checkoutReference: { type: String, required: true, trim: true, maxlength: 120 },
+    paystackReference: { type: String, default: "", trim: true, maxlength: 120 },
+    status: { type: String, enum: ["pending", "paid"], default: "pending" },
+    paidAt: { type: Date, default: null },
+  },
+  { _id: false }
+);
+
 const webinarAttendeeSchema = new mongoose.Schema(
   {
     webinarId: { type: mongoose.Schema.Types.ObjectId, ref: "Webinar", required: true, index: true },
@@ -22,6 +33,7 @@ const webinarAttendeeSchema = new mongoose.Schema(
     },
     paystackReference: { type: String, default: "", trim: true, maxlength: 120 },
     checkoutReference: { type: String, default: "", trim: true, maxlength: 120 },
+    checkoutOfferId: { type: String, default: "", trim: true },
     paidAt: { type: Date, default: null },
     promotionalConsent: { type: Boolean, default: false },
     promotionalConsentAt: { type: Date, default: null },
@@ -31,6 +43,7 @@ const webinarAttendeeSchema = new mongoose.Schema(
     lastProgressAt: { type: Date, default: null },
     lastProgressSec: { type: Number, default: 0, min: 0 },
     offerViewedAt: { type: Date, default: null },
+    offerPayments: { type: [offerPaymentSchema], default: [] },
     checkoutStartedAt: { type: Date, default: null },
     lastPromotionalEmailAt: { type: Date, default: null },
     attendeeTokenHash: { type: String, required: true, select: false },

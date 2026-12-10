@@ -75,6 +75,44 @@ describe("Super Admin webinars", () => {
     expect(screen.getByRole("button", { name: "Open recording studio" })).toBeTruthy();
   });
 
+  it("adds multiple timed offers to the webinar payload", async () => {
+    api.uploadWebinarVideo.mockResolvedValue({
+      videoUrl: "https://res.cloudinary.com/demo/video/upload/training.webm",
+      duration: 75,
+    });
+    api.createWebinar.mockImplementation(async (payload) => ({
+      webinar: { _id: "webinar-new", ...payload },
+    }));
+    render(<MemoryRouter><AdminWebinars /></MemoryRouter>);
+    await screen.findByText("Partner onboarding");
+    fireEvent.click(screen.getByRole("button", { name: "Create webinar" }));
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Offer test webinar" } });
+
+    fireEvent.change(screen.getAllByLabelText("Reveal at (mm:ss)")[0], { target: { value: "00:20" } });
+    fireEvent.change(screen.getAllByLabelText("Offer headline")[0], { target: { value: "Starter plan" } });
+    fireEvent.change(screen.getAllByLabelText("Destination URL")[0], { target: { value: "https://example.com/starter" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add offer" }));
+    fireEvent.change(screen.getAllByLabelText("Reveal at (mm:ss)")[1], { target: { value: "01:10" } });
+    fireEvent.change(screen.getAllByLabelText("Offer headline")[1], { target: { value: "Premium plan" } });
+    fireEvent.change(screen.getAllByLabelText("Destination URL")[1], { target: { value: "https://example.com/premium" } });
+
+    const videoFile = new File(["video"], "training.webm", { type: "video/webm" });
+    fireEvent.change(document.querySelector('input[type="file"][accept*=".mp4"]'), {
+      target: { files: [videoFile] },
+    });
+    await waitFor(() => expect(api.uploadWebinarVideo).toHaveBeenCalledWith(videoFile, expect.any(Function)));
+    await screen.findByText("Video attached · 1:15");
+    expect(document.querySelector('form button[type="submit"]').disabled).toBe(false);
+    fireEvent.click(document.querySelector('form button[type="submit"]'));
+
+    await waitFor(() => expect(api.createWebinar).toHaveBeenCalledWith(expect.objectContaining({
+      offers: [
+        expect.objectContaining({ revealAtSec: 20, headline: "Starter plan", destinationUrl: "https://example.com/starter" }),
+        expect.objectContaining({ revealAtSec: 70, headline: "Premium plan", destinationUrl: "https://example.com/premium" }),
+      ],
+    })));
+  });
+
   it("opens the dedicated studio and attaches its uploaded recording to the open webinar form", async () => {
     const studioWindow = { focus: vi.fn(), closed: false };
     vi.spyOn(window, "open").mockReturnValue(studioWindow);

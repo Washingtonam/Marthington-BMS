@@ -24,6 +24,18 @@ const maxMessageLength = 1000;
 const getActiveWebinar = async (slug) =>
   Webinar.findOne({ slug: slugifyWebinar(slug), ...publicWebinarFilter });
 
+const getWebinarOffers = (webinar) => {
+  if (Array.isArray(webinar?.offers) && webinar.offers.length) return webinar.offers;
+  const legacyOffer = webinar?.offer?.toObject ? webinar.offer.toObject() : webinar?.offer;
+  return legacyOffer ? [{ ...legacyOffer, offerId: "legacy" }] : [];
+};
+
+const getWebinarOffer = (webinar, offerId) => {
+  const offers = getWebinarOffers(webinar);
+  if (!offerId) return offers.find((offer) => offer.enabled && offer.actionType === "paystack") || offers[0];
+  return offers.find((offer) => String(offer.offerId || "legacy") === String(offerId));
+};
+
 export const getAttendeeSession = async (webinarId, attendeeId, token) => {
   if (!mongoose.isValidObjectId(attendeeId) || typeof token !== "string" || token.length < 20) {
     return null;
@@ -51,7 +63,10 @@ const safeSlug = (value, title) => {
 
 const normalizePayload = (body = {}) => {
   const title = typeof body.title === "string" ? body.title.trim() : "";
-  const offer = body.offer && typeof body.offer === "object" ? body.offer : {};
+  const legacyOfferPayload = !Array.isArray(body.offers) && body.offer && typeof body.offer === "object";
+  const offersInput = Array.isArray(body.offers)
+    ? body.offers
+    : legacyOfferPayload ? [body.offer] : [];
   const pinnedPrompts = Array.isArray(body.pinnedPrompts)
     ? body.pinnedPrompts.map((prompt) => ({
         timestampSec: Number(prompt.timestampSec),
@@ -59,9 +74,6 @@ const normalizePayload = (body = {}) => {
         message: String(prompt.message || "").trim(),
       }))
     : [];
-  const actionType = offer.actionType;
-  const amountNgn = offer.amountNgn === "" || offer.amountNgn == null ? undefined : Number(offer.amountNgn);
-  const destinationUrl = String(offer.destinationUrl || "").trim();
 
   if (!title) {
     const error = new Error("A webinar title is required.");
@@ -92,21 +104,53 @@ const normalizePayload = (body = {}) => {
     error.status = 400;
     throw error;
   }
-  if (!["paystack", "external_link"].includes(actionType)) {
-    const error = new Error("Choose Paystack Checkout or Direct External Link for the offer.");
-    error.status = 400;
-    throw error;
-  }
-  if (!isValidHttpUrl(destinationUrl)) {
-    const error = new Error("Offer destination must be a valid HTTP or HTTPS URL.");
-    error.status = 400;
-    throw error;
-  }
-  if (actionType === "paystack" && (!Number.isSafeInteger(amountNgn) || amountNgn <= 0)) {
-    const error = new Error("Paystack offers require a positive whole-number NGN amount.");
-    error.status = 400;
-    throw error;
-  }
+  const offerIds = new Set();
+  const offers = offersInput.map((offer) => {
+    const actionType = offer.actionType;
+    const amountNgn = offer.amountNgn === "" || offer.amountNgn == null ? undefined : Number(offer.amountNgn);
+    const destinationUrl = String(offer.destinationUrl || "").trim();
+    const revealAtSec = Number(offer.revealAtSec);
+    if (!["paystack", "external_link"].includes(actionType)) {
+      const error = new Error("Choose Paystack Checkout or Direct External Link for each offer.");
+      error.status = 400;
+      throw error;
+    }
+    if (!Number.isFinite(revealAtSec) || revealAtSec < 0) {
+      const error = new Error("Each offer must have a valid reveal time.");
+      error.status = 400;
+      throw error;
+    }
+    if (!isValidHttpUrl(destinationUrl)) {
+      const error = new Error("Offer destination must be a valid HTTP or HTTPS URL.");
+      error.status = 400;
+      throw error;
+    }
+    if (actionType === "paystack" && (!Number.isSafeInteger(amountNgn) || amountNgn <= 0)) {
+      const error = new Error("Paystack offers require a positive whole-number NGN amount.");
+      error.status = 400;
+      throw error;
+    }
+    const offerId = typeof offer.offerId === "string" && offer.offerId.trim()
+      ? offer.offerId.trim()
+      : legacyOfferPayload ? "legacy" : "";
+    if (offerId && offerIds.has(offerId)) {
+      const error = new Error("Each webinar offer must have a unique ID.");
+      error.status = 400;
+      throw error;
+    }
+    if (offerId) offerIds.add(offerId);
+    return {
+      ...(offerId ? { offerId } : {}),
+      enabled: offer.enabled !== false,
+      revealAtSec,
+      headline: String(offer.headline || "").trim(),
+      description: String(offer.description || "").trim(),
+      buttonText: String(offer.buttonText || "Get Instant Access").trim(),
+      actionType,
+      ...(actionType === "paystack" ? { amountNgn } : {}),
+      destinationUrl,
+    };
+  });
 
   return {
     title,
@@ -126,16 +170,8 @@ const normalizePayload = (body = {}) => {
       ? 60
       : Number(body.jitDelaySeconds),
     pinnedPrompts,
-    offer: {
-      enabled: offer.enabled !== false,
-      revealAtSec: Number(offer.revealAtSec),
-      headline: String(offer.headline || "").trim(),
-      description: String(offer.description || "").trim(),
-      buttonText: String(offer.buttonText || "Get Instant Access").trim(),
-      actionType,
-      ...(actionType === "paystack" ? { amountNgn } : {}),
-      destinationUrl,
-    },
+    offers,
+    ...(offers.length ? { offer: offers[0] } : {}),
     isActive: body.isActive !== false,
   };
 };
@@ -223,7 +259,10 @@ export const updateWebinar = async (req, res) => {
     }
     const webinar = await Webinar.findByIdAndUpdate(
       req.params.id,
-      { $set: payload },
+      {
+        $set: payload,
+        ...(!payload.offers.length ? { $unset: { offer: 1 } } : {}),
+      },
       { new: true, runValidators: true }
     );
     if (!webinar) return res.status(404).json({ message: "Webinar not found." });
@@ -290,7 +329,7 @@ export const registerAttendee = async (req, res) => {
 
   const attendeeToken = createAttendeeToken();
   const registeredAt = new Date();
-  const paymentStatus = webinar.offer?.enabled && webinar.offer.actionType === "paystack"
+  const paymentStatus = getWebinarOffers(webinar).some((offer) => offer.enabled && offer.actionType === "paystack")
     ? "pending"
     : "not_required";
   const attendee = await WebinarAttendee.findOneAndUpdate(
@@ -354,7 +393,12 @@ export const recordAttendeeActivity = async (req, res) => {
     && playbackSec < Math.max(0, durationSec - Math.max(10, durationSec * 0.1))) {
     return res.status(400).json({ message: "The session must reach its end before completion is recorded." });
   }
-  if (event === "offer_viewed" && (!webinar.offer?.enabled || playbackSec < webinar.offer.revealAtSec)) {
+  const offers = getWebinarOffers(webinar);
+  const viewedOfferId = req.body?.offerId;
+  const viewedOffer = viewedOfferId
+    ? getWebinarOffer(webinar, viewedOfferId)
+    : offers.find((offer) => offer.enabled && playbackSec >= offer.revealAtSec);
+  if (event === "offer_viewed" && (!viewedOffer?.enabled || playbackSec < viewedOffer.revealAtSec)) {
     return res.status(400).json({ message: "The offer is not available at this playback position." });
   }
 
@@ -375,8 +419,8 @@ export const recordAttendeeActivity = async (req, res) => {
     && !attendee.sessionCompletedAt) {
     update.$set.sessionCompletedAt = now;
   }
-  if ((event === "offer_viewed" || (event === "progress" && webinar.offer?.enabled
-    && playbackSec >= webinar.offer.revealAtSec)) && !attendee.offerViewedAt) {
+  if ((event === "offer_viewed" || (event === "progress" && offers.some((offer) => offer.enabled
+    && playbackSec >= offer.revealAtSec))) && !attendee.offerViewedAt) {
     update.$set.offerViewedAt = now;
   }
   await WebinarAttendee.updateOne({ _id: attendee._id }, update);
@@ -434,7 +478,8 @@ export const getPublicPresence = async (req, res) => {
 export const initializeWebinarPayment = async (req, res) => {
   const webinar = await getActiveWebinar(req.params.slug);
   if (!webinar) return res.status(404).json({ message: "This webinar is not available." });
-  if (!webinar.offer?.enabled || webinar.offer.actionType !== "paystack") {
+  const offer = getWebinarOffer(webinar, req.body?.offerId);
+  if (!offer || offer.enabled === false || offer.actionType !== "paystack") {
     return res.status(400).json({ message: "This webinar does not have a Paystack offer." });
   }
   const attendee = await getAttendeeSession(
@@ -443,40 +488,55 @@ export const initializeWebinarPayment = async (req, res) => {
     req.headers["x-webinar-attendee-token"]
   );
   if (!attendee) return res.status(401).json({ message: "Register again to purchase access." });
-  if (attendee.paymentStatus === "paid") {
+  const offerId = String(offer.offerId || "legacy");
+  const alreadyPaidForOffer = attendee.offerPayments?.some((payment) =>
+    payment.offerId === offerId && payment.status === "paid");
+  const paidLegacyOffer = offerId === "legacy"
+    && attendee.paymentStatus === "paid"
+    && !attendee.offerPayments?.some((payment) => payment.offerId === offerId);
+  if (alreadyPaidForOffer || paidLegacyOffer) {
     return res.status(409).json({ message: "This attendee already has paid access." });
   }
 
   try {
     const frontendUrl = (process.env.FRONTEND_URL || "https://bms.marthington.com.ng").replace(/\/+$/, "");
-    const callbackUrl = `${frontendUrl}/#/live/${encodeURIComponent(webinar.slug)}?attendeeId=${encodeURIComponent(attendee._id.toString())}`;
+    const callbackUrl = `${frontendUrl}/#/live/${encodeURIComponent(webinar.slug)}?attendeeId=${encodeURIComponent(attendee._id.toString())}&offerId=${encodeURIComponent(offerId)}`;
     const payment = await initializePayment({
       email: attendee.email,
-      amount: webinar.offer.amountNgn * 100,
+      amount: offer.amountNgn * 100,
       currency: "NGN",
       callback_url: callbackUrl,
       metadata: {
         type: "webinar_offer",
         webinarId: webinar._id.toString(),
         attendeeId: attendee._id.toString(),
+        offerId,
       },
     });
     const updated = await WebinarAttendee.updateOne(
-      { _id: attendee._id, paymentStatus: { $ne: "paid" } },
+      {
+        _id: attendee._id,
+        offerPayments: { $not: { $elemMatch: { offerId, status: "paid" } } },
+      },
       {
         $set: {
           checkoutReference: payment.reference,
+          checkoutOfferId: offerId,
           checkoutStartedAt: attendee.checkoutStartedAt || new Date(),
           paymentStatus: "pending",
+        },
+        $push: {
+          offerPayments: { offerId, checkoutReference: payment.reference, status: "pending" },
         },
       }
     );
     if (!updated.matchedCount) {
-      return res.status(409).json({ message: "This attendee already has paid access." });
+      return res.status(409).json({ message: "This attendee already purchased this offer." });
     }
     return res.json({
       authorizationUrl: payment.authorization_url,
       reference: payment.reference,
+      offerId,
     });
   } catch (error) {
     error.status = 502;
@@ -487,6 +547,7 @@ export const initializeWebinarPayment = async (req, res) => {
 export const processWebinarPayment = async (paymentData) => {
   const metadata = paymentData?.metadata || {};
   if (metadata.type !== "webinar_offer") return null;
+  const offerId = String(metadata.offerId || "legacy");
   if (
     !mongoose.isValidObjectId(metadata.webinarId)
     || !mongoose.isValidObjectId(metadata.attendeeId)
@@ -496,22 +557,37 @@ export const processWebinarPayment = async (paymentData) => {
     throw new Error("Successful webinar payment has invalid metadata.");
   }
 
-  const webinar = await Webinar.findById(metadata.webinarId).select("offer");
+  const webinar = await Webinar.findById(metadata.webinarId).select("offer offers");
   const attendee = await WebinarAttendee.findOne({
     _id: metadata.attendeeId,
     webinarId: metadata.webinarId,
   });
-  if (!webinar || !attendee || webinar.offer?.actionType !== "paystack") {
+  const offer = webinar && getWebinarOffer(webinar, offerId);
+  if (!webinar || !attendee || offer?.actionType !== "paystack") {
     throw new Error("Webinar payment could not be matched to an attendee.");
   }
   if (
     String(paymentData.currency).toUpperCase() !== "NGN"
-    || Number(paymentData.amount) !== webinar.offer.amountNgn * 100
+    || Number(paymentData.amount) !== offer.amountNgn * 100
   ) {
     throw new Error("Webinar payment amount or currency does not match the offer.");
   }
+  const existingOfferPayment = attendee.offerPayments?.find((payment) =>
+    payment.offerId === offerId && payment.paystackReference === paymentData.reference);
+  if (existingOfferPayment?.status === "paid") {
+    await stopPromotionalFollowUps({
+      attendeeId: attendee._id,
+      email: attendee.email,
+      reason: "paid",
+    });
+    return attendee;
+  }
+  if (metadata.offerId && !attendee.offerPayments?.some((payment) =>
+    payment.offerId === offerId && payment.checkoutReference === paymentData.reference)) {
+    throw new Error("Webinar payment does not match a checkout for this offer.");
+  }
   if (attendee.paymentStatus === "paid") {
-    if (attendee.paystackReference === paymentData.reference) {
+    if (!metadata.offerId && attendee.paystackReference === paymentData.reference) {
       await stopPromotionalFollowUps({
         attendeeId: attendee._id,
         email: attendee.email,
@@ -519,12 +595,30 @@ export const processWebinarPayment = async (paymentData) => {
       });
       return attendee;
     }
-    throw new Error("A different payment reference has already unlocked this attendee.");
+    if (!metadata.offerId) throw new Error("A different payment reference has already unlocked this attendee.");
   }
 
+  const paidAt = new Date();
+  const update = metadata.offerId
+    ? {
+        $set: {
+          paymentStatus: "paid",
+          paystackReference: paymentData.reference,
+          paidAt,
+          "offerPayments.$.status": "paid",
+          "offerPayments.$.paystackReference": paymentData.reference,
+          "offerPayments.$.paidAt": paidAt,
+        },
+      }
+    : { $set: { paymentStatus: "paid", paystackReference: paymentData.reference, paidAt } };
   const updated = await WebinarAttendee.findOneAndUpdate(
-    { _id: attendee._id, paymentStatus: { $ne: "paid" } },
-    { $set: { paymentStatus: "paid", paystackReference: paymentData.reference, paidAt: new Date() } },
+    metadata.offerId
+      ? {
+          _id: attendee._id,
+          offerPayments: { $elemMatch: { offerId, checkoutReference: paymentData.reference, status: "pending" } },
+        }
+      : { _id: attendee._id, paymentStatus: { $ne: "paid" } },
+    update,
     { new: true }
   );
   if (updated) {
@@ -536,6 +630,8 @@ export const processWebinarPayment = async (paymentData) => {
     return updated;
   }
   const latest = await WebinarAttendee.findById(attendee._id);
+  if (metadata.offerId && latest?.offerPayments?.some((payment) =>
+    payment.offerId === offerId && payment.paystackReference === paymentData.reference && payment.status === "paid")) return latest;
   if (latest?.paystackReference === paymentData.reference && latest.paymentStatus === "paid") return latest;
   throw new Error("Webinar payment was already reconciled with another reference.");
 };
@@ -544,17 +640,35 @@ export const resolveWebinarPaymentReturn = async ({
   webinar,
   attendee,
   reference,
+  offerId,
   verify = verifyPayment,
 }) => {
-  if (attendee.paymentStatus === "paid") {
+  const offer = getWebinarOffer(webinar, offerId);
+  const selectedOfferId = offerId || String(offer?.offerId || "legacy");
+  const legacyCheckout = !attendee.checkoutOfferId
+    && Boolean(reference)
+    && reference === attendee.checkoutReference
+    && (!offerId || offerId === "legacy");
+  const legacyMode = !webinar?.offers?.length || legacyCheckout;
+  const offerPayment = legacyMode ? null : attendee.offerPayments?.find((payment) =>
+    payment.offerId === selectedOfferId && payment.checkoutReference === reference);
+  const paidOfferPayment = legacyMode ? null : attendee.offerPayments?.find((payment) =>
+    payment.offerId === selectedOfferId && payment.status === "paid");
+  if ((offerPayment?.status === "paid" || paidOfferPayment)
+    || (legacyMode && attendee.paymentStatus === "paid")) {
     return {
       status: "paid",
       unlocked: true,
-      destinationUrl: webinar.offer.destinationUrl,
+      destinationUrl: offer?.destinationUrl,
     };
   }
 
-  if (!reference || reference !== attendee.checkoutReference) {
+  if (!offer || offer.enabled === false || offer.actionType !== "paystack") {
+    return { status: "processing", unlocked: false };
+  }
+  if (!reference || (!legacyMode
+    ? !offerPayment
+    : reference !== attendee.checkoutReference)) {
     return { status: "processing", unlocked: false };
   }
 
@@ -575,7 +689,7 @@ export const resolveWebinarPaymentReturn = async ({
     transaction.status === "success"
     && (
       String(transaction.currency).toUpperCase() !== "NGN"
-      || Number(transaction.amount) !== webinar.offer.amountNgn * 100
+      || Number(transaction.amount) !== offer.amountNgn * 100
     )
   ) {
     const error = new Error("The confirmed Paystack transaction does not match this webinar offer.");
@@ -599,7 +713,9 @@ export const verifyAccess = async (req, res) => {
     req.headers["x-webinar-attendee-token"]
   );
   if (!attendee) return res.status(401).json({ message: "Register again to verify access." });
-  if (!webinar.offer?.enabled || webinar.offer.actionType !== "paystack") {
+  const offerId = String(req.query.offerId || "") || undefined;
+  const offer = getWebinarOffer(webinar, offerId);
+  if (!offer || offer.enabled === false || offer.actionType !== "paystack") {
     return res.status(400).json({ message: "This webinar does not have a Paystack offer." });
   }
   try {
@@ -607,6 +723,7 @@ export const verifyAccess = async (req, res) => {
       webinar,
       attendee,
       reference: String(req.query.reference || "").trim(),
+      offerId,
     });
     return res.json(result);
   } catch (error) {

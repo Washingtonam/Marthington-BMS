@@ -247,7 +247,7 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
   const [uploadProgress, setUploadProgress] = useState(0);
   const [error, setError] = useState("");
   const [studioNotice, setStudioNotice] = useState("");
-  const [activeStudioTab, setActiveStudioTab] = useState("teleprompter");
+  const [activeStudioTab, setActiveStudioTab] = useState(null);
   const [teleprompterScript, setTeleprompterScript] = useState("");
   const [teleprompterPlaying, setTeleprompterPlaying] = useState(false);
   const [teleprompterSpeed, setTeleprompterSpeed] = useState(36);
@@ -337,6 +337,28 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
   useEffect(() => {
     if (!["recording", "paused"].includes(recordingState)) setAutoAdvance(false);
   }, [recordingState]);
+
+  useEffect(() => {
+    const handleStudioKeyDown = (event) => {
+      const dialog = document.querySelector('[role="dialog"]');
+      const settingsOpen = Boolean(dialog && !dialog.closest("[hidden]"));
+      if (event.key === "Escape") {
+        if (settingsOpen) setActiveStudioTab(null);
+        return;
+      }
+      if (settingsOpen
+        || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")
+        || event.altKey || event.ctrlKey || event.metaKey || event.repeat) return;
+      const target = event.target;
+      if (target instanceof Element
+        && target.closest("input, textarea, select, [contenteditable='true'], [role='dialog'], canvas")) return;
+      if (!powerPointSlideCount || powerPointLoading) return;
+      event.preventDefault();
+      movePowerPointSlide(event.key === "ArrowLeft" ? -1 : 1);
+    };
+    document.addEventListener("keydown", handleStudioKeyDown);
+    return () => document.removeEventListener("keydown", handleStudioKeyDown);
+  }, [powerPointSlideCount, powerPointCurrentSlide, powerPointLoading, slideDuration]);
 
   useEffect(() => {
     if (!autoAdvance || recordingState !== "recording") return undefined;
@@ -1043,13 +1065,33 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
 
   return (
     <div className={standalone ? "presentation-recorder-shell" : "fixed inset-0 z-[90] flex items-center justify-center overflow-hidden bg-slate-950/80 p-3 sm:p-4"}>
-      <section className={`flex h-full w-full min-h-0 flex-col ${standalone ? "max-w-7xl" : "max-w-6xl"} overflow-hidden rounded-2xl bg-white shadow-2xl`}>
-        <header className="flex shrink-0 items-center justify-between border-b border-slate-200 px-4 py-3 sm:px-5">
-          <div><h2 className="text-xl font-bold text-slate-950">Recording studio</h2><p className="mt-1 text-xs text-slate-500">Record your presentation and camera for later playback; this is not a live broadcast.</p></div>
+      <section className="relative flex h-full w-full min-h-0 max-w-[1800px] flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
+        <header className="z-10 flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-3 sm:px-5">
+          <div className="min-w-0"><h2 className="text-xl font-bold text-slate-950">Recording studio</h2><p className="mt-1 text-xs text-slate-500">Record your presentation and camera for later playback; this is not a live broadcast.</p></div>
+          <nav role="tablist" aria-label="Recording controls" className="order-3 flex w-full flex-wrap gap-1 rounded-xl bg-slate-50 p-1 sm:order-none sm:w-auto">
+            {[
+              ["teleprompter", "Script"],
+              ["presentation", "Slides"],
+              ["camera", "Camera"],
+              ["setup", "Setup"],
+            ].map(([tab, label]) => (
+              <button
+                key={tab}
+                type="button"
+                role="tab"
+                id={`studio-tab-${tab}`}
+                aria-selected={activeStudioTab === tab}
+                aria-controls={`studio-panel-${tab}`}
+                aria-label={tab === "presentation" ? "Slides" : undefined}
+                onClick={() => setActiveStudioTab(tab)}
+                className={`rounded-lg px-3 py-2 text-xs font-bold ${activeStudioTab === tab ? "bg-white text-emerald-800 shadow-sm" : "text-slate-600 hover:bg-white hover:text-slate-900"}`}
+              >{label}{tab === "presentation" && powerPointSlideCount > 0 && <span aria-hidden="true" className="ml-1 rounded-full bg-emerald-100 px-1.5 py-0.5 text-[10px]">{powerPointSlideCount}</span>}</button>
+            ))}
+          </nav>
           <button type="button" onClick={onClose} aria-label="Close recording studio" className="rounded-lg p-2 text-slate-500 hover:bg-slate-100"><FiX /></button>
         </header>
-        <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(0,1fr)_minmax(0,0.85fr)] gap-3 p-3 lg:grid-cols-[minmax(0,1.55fr)_minmax(320px,0.8fr)] lg:grid-rows-1">
-          <div className="flex min-h-0 flex-col gap-3">
+        <div className="flex min-h-0 flex-1 flex-col gap-3 p-3 sm:p-5">
+          <div className="flex min-h-0 flex-1 flex-col gap-3">
             {recordedBlob ? (
               <video ref={recordedVideoRef} controls playsInline className="max-h-full w-full flex-1 rounded-xl bg-black object-contain" aria-label="Recording preview" />
             ) : (
@@ -1094,8 +1136,8 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
                     role="region"
                     aria-label="Teleprompter overlay"
                   >
-                    <div className="mb-2 flex shrink-0 items-center justify-between gap-2 text-xs">
-                      <div className="flex items-center gap-1">
+                    <div className="mb-2 flex shrink-0 flex-wrap items-center justify-between gap-2 text-xs">
+                      <div className="flex flex-wrap items-center gap-1">
                         <button
                           type="button"
                           disabled={!capturing || !teleprompterScript.trim()}
@@ -1114,6 +1156,27 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
                         >
                           <FiSquare />Reset
                         </button>
+                        {powerPointSlideCount > 0 && (
+                          <div className="ml-1 flex items-center gap-1">
+                            <button
+                              type="button"
+                              aria-label="Previous slide"
+                              disabled={powerPointCurrentSlide === 0 || powerPointLoading}
+                              onClick={() => movePowerPointSlide(-1)}
+                              className="rounded bg-white/15 p-1 disabled:opacity-40"
+                            ><FiChevronLeft /></button>
+                            <span role="status" aria-live="polite" className="min-w-[5.5rem] text-center font-semibold">
+                              Slide {powerPointCurrentSlide + 1} / {powerPointSlideCount}
+                            </span>
+                            <button
+                              type="button"
+                              aria-label="Next slide"
+                              disabled={powerPointCurrentSlide >= powerPointSlideCount - 1 || powerPointLoading}
+                              onClick={() => movePowerPointSlide(1)}
+                              className="rounded bg-white/15 p-1 disabled:opacity-40"
+                            ><FiChevronRight /></button>
+                          </div>
+                        )}
                       </div>
                       <div className="flex items-center gap-1">
                         <button
@@ -1160,26 +1223,29 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
             {recordedBlob && <p className="text-xs text-slate-500">Preview ready · {(recordedBlob.size / (1024 * 1024)).toFixed(1)} MB · {mimeType || recordedBlob.type || "browser format"}. Download a copy to edit offline; upload the finished MP4 or WebM from the webinar video picker.</p>}
           </div>
 
-          <aside className="flex min-h-0 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white">
-            <div role="tablist" aria-label="Recording controls" className="grid shrink-0 grid-cols-4 border-b border-slate-200 bg-slate-50 p-1">
-              {[
-                ["teleprompter", "Script"],
-                ["presentation", "Slides"],
-                ["camera", "Camera"],
-                ["setup", "Setup"],
-              ].map(([tab, label]) => (
-                <button
-                  key={tab}
-                  type="button"
-                  role="tab"
-                  id={`studio-tab-${tab}`}
-                  aria-selected={activeStudioTab === tab}
-                  aria-controls={`studio-panel-${tab}`}
-                  onClick={() => setActiveStudioTab(tab)}
-                  className={`rounded-lg px-2 py-2 text-xs font-bold ${activeStudioTab === tab ? "bg-white text-emerald-800 shadow-sm" : "text-slate-500 hover:text-slate-800"}`}
-                >{label}</button>
-              ))}
-            </div>
+          <div
+            hidden={!activeStudioTab}
+            className="absolute inset-0 z-30 flex items-center justify-center bg-slate-950/70 p-3 sm:p-6"
+            onClick={(event) => {
+              if (event.target === event.currentTarget) setActiveStudioTab(null);
+            }}
+          >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="studio-modal-title"
+            className="flex max-h-[92dvh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl"
+          >
+            <header className="flex shrink-0 items-center justify-between border-b border-slate-200 px-5 py-4">
+              <div>
+                <h2 id="studio-modal-title" className="text-lg font-bold text-slate-950">
+                  {activeStudioTab === "teleprompter" ? "Script" : activeStudioTab === "presentation" ? "Slides" : activeStudioTab === "camera" ? "Camera" : "Setup"}
+                </h2>
+                <p className="mt-1 text-xs text-slate-500">Adjust your studio settings and return to the recording stage.</p>
+              </div>
+              <button type="button" onClick={() => setActiveStudioTab(null)} aria-label="Close settings" className="rounded-lg p-2 text-slate-500 hover:bg-slate-100"><FiX /></button>
+            </header>
+            <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
             <section
               id="studio-panel-setup"
               role="tabpanel"
@@ -1217,9 +1283,9 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
                     setTeleprompterScript(event.target.value);
                     if (teleprompterScrollRef.current) teleprompterScrollRef.current.scrollTop = 0;
                   }}
-                  rows={5}
+                  rows={12}
                   placeholder="Paste or type your script here"
-                  className="mt-1 block w-full resize-y rounded-lg border border-slate-300 bg-white p-2 text-sm"
+                  className="mt-1 block h-[42vh] min-h-64 w-full resize-y rounded-lg border border-slate-300 bg-white p-3 text-base leading-relaxed"
                 />
               </label>
               <div className="mt-3 flex flex-wrap gap-2">
@@ -1295,7 +1361,7 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
               {powerPointError && <p role="alert" className="mt-2 text-xs text-rose-700">{powerPointError}</p>}
               <div
                 ref={pptxWrapperRef}
-                className="pptx-preview-controls-hidden mt-3 max-h-[180px] overflow-auto rounded-lg bg-slate-950"
+                className="pptx-preview-controls-hidden mt-3 max-h-[35vh] overflow-auto rounded-lg bg-slate-950"
                 tabIndex={0}
                 aria-label="PowerPoint slide preview. Use left and right arrow keys to change slides."
                 onKeyDown={(event) => {
@@ -1454,7 +1520,9 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
               {capturing && backgroundMode !== "original" && !segmentationReady && <p className="mt-2 text-xs text-slate-500">Preparing background segmentation…</p>}
             </div>
             </section>
-          </aside>
+            </div>
+          </section>
+          </div>
         </div>
         {(error || studioNotice) && <div className="space-y-2 px-5 pb-5">{error && <p role="alert" className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-800">{error}</p>}{studioNotice && <p role="status" className="rounded-lg bg-slate-100 px-3 py-2 text-sm text-slate-700">{studioNotice}</p>}</div>}
       </section>

@@ -47,6 +47,12 @@ export const isCloudinaryImageUrl = (value) => {
 
 export const toPublicWebinar = (webinar) => {
   const record = typeof webinar?.toObject === "function" ? webinar.toObject() : { ...webinar };
+  record.offers = Array.isArray(record.offers) && record.offers.length
+    ? record.offers
+    : record.offer ? [{ ...record.offer, offerId: "legacy" }] : [];
+  record.offers.forEach((offer) => {
+    if (offer.actionType === "paystack") delete offer.destinationUrl;
+  });
   if (record.offer?.actionType === "paystack") {
     delete record.offer.destinationUrl;
   }

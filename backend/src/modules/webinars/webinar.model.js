@@ -11,6 +11,7 @@ const pinnedPromptSchema = new mongoose.Schema(
 
 const offerSchema = new mongoose.Schema(
   {
+    offerId: { type: String, default: () => new mongoose.Types.ObjectId().toString(), trim: true },
     enabled: { type: Boolean, default: true },
     revealAtSec: { type: Number, required: true, min: 0 },
     headline: { type: String, default: "", trim: true, maxlength: 200 },
@@ -47,7 +48,8 @@ const webinarSchema = new mongoose.Schema(
     startMode: { type: String, enum: ["just_in_time", "immediate"], default: "just_in_time" },
     jitDelaySeconds: { type: Number, default: 60, min: 0, max: 86400 },
     pinnedPrompts: { type: [pinnedPromptSchema], default: [] },
-    offer: { type: offerSchema, required: true },
+    offers: { type: [offerSchema], default: [] },
+    offer: { type: offerSchema, required: false },
     isActive: { type: Boolean, default: true },
   },
   { timestamps: true, versionKey: false }

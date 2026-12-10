@@ -228,6 +228,17 @@ describe("Webinar browser studio", () => {
     expect(await screen.findByText("Slide 2 of 4")).toBeTruthy();
     expect(previewer.renderSingleSlide).toHaveBeenLastCalledWith(1);
     expect(screen.getByRole("button", { name: "Previous slide" }).disabled).toBe(false);
+    fireEvent.keyDown(document.body, { key: "ArrowRight" });
+    expect(screen.getByText("Slide 2 of 4")).toBeTruthy();
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    fireEvent.keyDown(document.body, { key: "ArrowRight" });
+    await waitFor(() => expect(previewer.renderSingleSlide).toHaveBeenLastCalledWith(2));
+    fireEvent.click(screen.getByRole("tab", { name: "Slides" }));
+    expect(await screen.findByText("Slide 3 of 4")).toBeTruthy();
+    fireEvent.keyDown(document, { key: "Escape" });
+    fireEvent.keyDown(document.body, { key: "ArrowLeft" });
+    await waitFor(() => expect(previewer.renderSingleSlide).toHaveBeenLastCalledWith(1));
     fireEvent.click(screen.getByRole("tab", { name: "Camera" }));
     fireEvent.click(screen.getByLabelText("Include webcam in composition"));
     fireEvent.click(screen.getByLabelText("Include microphone"));
@@ -300,6 +311,7 @@ describe("Webinar browser studio", () => {
 
     try {
       render(<WebinarStudio onClose={vi.fn()} onVideoReady={vi.fn()} />);
+      fireEvent.click(screen.getByRole("tab", { name: "Script" }));
       fireEvent.change(screen.getByLabelText("Teleprompter script"), {
         target: { value: "Opening remarks\nSecond line" },
       });
@@ -347,5 +359,17 @@ describe("Webinar browser studio", () => {
         delete navigator.mediaDevices;
       }
     }
+  });
+
+  it("closes settings with Escape and backdrop clicks", () => {
+    render(<WebinarStudio onClose={vi.fn()} onVideoReady={vi.fn()} />);
+    fireEvent.click(screen.getByRole("tab", { name: "Script" }));
+    expect(screen.getByRole("dialog", { name: "Script" })).toBeTruthy();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Setup" }));
+    fireEvent.click(screen.getByRole("dialog").parentElement);
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 });

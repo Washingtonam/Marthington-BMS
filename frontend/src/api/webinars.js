@@ -138,16 +138,20 @@ export const webinarHeartbeat = (slug, attendeeId, attendeeToken) =>
 export const getWebinarPresence = (slug) =>
   request(`/webinars/public/${encodeURIComponent(slug)}/presence`);
 
-export const initializeWebinarPayment = (slug, attendeeId, attendeeToken) =>
+export const initializeWebinarPayment = (slug, attendeeId, attendeeToken, offerId) =>
   request(`/webinars/public/${encodeURIComponent(slug)}/initialize-payment`, {
     method: "POST",
     headers: { "x-webinar-attendee-token": attendeeToken },
-    body: JSON.stringify({ attendeeId }),
+    body: JSON.stringify({ attendeeId, offerId }),
   });
 
-export const verifyWebinarAccess = (slug, attendeeId, attendeeToken, reference = "") => {
-  const query = reference ? `?reference=${encodeURIComponent(reference)}` : "";
-  return request(`/webinars/public/${encodeURIComponent(slug)}/verify-access/${encodeURIComponent(attendeeId)}${query}`, {
+export const verifyWebinarAccess = (slug, attendeeId, attendeeToken, reference = "", offerId = "") => {
+  const query = new URLSearchParams();
+  if (reference) query.set("reference", reference);
+  if (offerId) query.set("offerId", offerId);
+  const queryString = query.toString();
+  const suffix = queryString ? `?${queryString}` : "";
+  return request(`/webinars/public/${encodeURIComponent(slug)}/verify-access/${encodeURIComponent(attendeeId)}${suffix}`, {
     headers: { "x-webinar-attendee-token": attendeeToken },
   });
 };

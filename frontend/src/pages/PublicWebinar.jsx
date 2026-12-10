@@ -45,32 +45,40 @@ export default function PublicWebinar() {
   const [activeViewerCount, setActiveViewerCount] = useState(0);
   const [question, setQuestion] = useState("");
   const [messages, setMessages] = useState([]);
-  const [unlockedUrl, setUnlockedUrl] = useState("");
+  const [unlockedOffers, setUnlockedOffers] = useState({});
   const [roomStarted, setRoomStarted] = useState(false);
   const [muted, setMuted] = useState(true);
   const [audioBlocked, setAudioBlocked] = useState(false);
   const [coverImageFailed, setCoverImageFailed] = useState(false);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
-  const [paying, setPaying] = useState(false);
+  const [payingOfferId, setPayingOfferId] = useState("");
   const [error, setError] = useState("");
   const [paymentNotice, setPaymentNotice] = useState("");
   const [paymentState, setPaymentState] = useState({ status: "idle", message: "" });
   const [paymentRetryCount, setPaymentRetryCount] = useState(0);
   const sessionKey = `marthington-webinar:${slug}`;
   const sessionStartAt = attendee?.startAt ? new Date(attendee.startAt).getTime() : 0;
-  const offer = webinar?.offer;
+  const offers = webinar?.offers?.length
+    ? webinar.offers
+    : webinar?.offer ? [{ ...webinar.offer, offerId: "legacy" }] : [];
+  const callbackOfferId = searchParams.get("offerId") || attendee?.checkoutOfferId || "";
+  const paymentOffer = offers.find((item) => String(item.offerId || "legacy") === callbackOfferId)
+    || (!callbackOfferId ? offers.find((item) => item.enabled && item.actionType === "paystack") : null);
   const paymentReference = searchParams.get("reference")
     || searchParams.get("trxref")
     || attendee?.checkoutReference
     || "";
+  const paymentOfferId = String(paymentOffer?.offerId || "legacy");
+  const unlockedUrl = unlockedOffers[paymentOfferId] || "";
 
-  const reportActivity = async (event, playbackSec = 0) => {
+  const reportActivity = async (event, playbackSec = 0, offerId = "") => {
     if (!attendee) return;
     try {
       await recordWebinarActivity(slug, attendee.attendeeId, attendee.attendeeToken, {
         event,
         playbackSec: Math.floor(Number(playbackSec) || 0),
+        ...(offerId ? { offerId } : {}),
       });
     } catch (activityError) {
       setError(activityError.message || "Session activity could not be saved.");
@@ -139,7 +147,8 @@ export default function PublicWebinar() {
   }, [attendee, roomStarted, slug, webinar]);
 
   useEffect(() => {
-    if (!attendee || !webinar || !offer?.enabled || offer.actionType !== "paystack" || !paymentReference) {
+    if (!attendee || !webinar || !paymentOffer?.enabled
+      || paymentOffer.actionType !== "paystack" || !paymentReference) {
       return undefined;
     }
     let cancelled = false;
@@ -169,12 +178,16 @@ export default function PublicWebinar() {
           slug,
           attendee.attendeeId,
           attendee.attendeeToken,
-          paymentReference
+          paymentReference,
+          String(paymentOffer.offerId || "legacy"),
         );
         lastAttemptNetworkError = false;
         if (cancelled) return;
         if (response.status === "paid" || response.unlocked) {
-          setUnlockedUrl(response.destinationUrl);
+          setUnlockedOffers((current) => ({
+            ...current,
+            [String(paymentOffer.offerId || "legacy")]: response.destinationUrl,
+          }));
           setPaymentNotice("Payment confirmed. Your access is ready.");
           setPaymentState({ status: "paid", message: "" });
           return;
@@ -214,13 +227,15 @@ export default function PublicWebinar() {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [attendee, offer, paymentReference, paymentRetryCount, slug]);
+  }, [attendee, paymentOffer, paymentReference, paymentRetryCount, slug]);
 
   const visiblePrompts = useMemo(
     () => (webinar?.pinnedPrompts || []).filter((prompt) => prompt.timestampSec <= currentTime),
     [currentTime, webinar]
   );
-  const offerVisible = Boolean(offer?.enabled && currentTime >= Number(offer.revealAtSec || 0));
+  const visibleOffers = offers.filter((offer) =>
+    offer.enabled && currentTime >= Number(offer.revealAtSec || 0));
+  const offerVisible = visibleOffers.length > 0;
 
   const handleRegister = async (event) => {
     event.preventDefault();
@@ -351,23 +366,30 @@ export default function PublicWebinar() {
     }
   };
 
-  const handleOffer = async () => {
+  const handleOffer = async (offer) => {
     if (!offer || !webinar) return;
     if (offer.actionType === "external_link") {
       window.open(offer.destinationUrl, "_blank", "noopener,noreferrer");
       return;
     }
-    if (!attendee || paying) return;
-    setPaying(true);
+    if (!attendee || payingOfferId) return;
+    setPayingOfferId(String(offer.offerId || "legacy"));
     setError("");
     try {
-      const response = await initializeWebinarPayment(slug, attendee.attendeeId, attendee.attendeeToken);
-      const sessionWithCheckout = { ...attendee, checkoutReference: response.reference };
+      const offerId = String(offer.offerId || "legacy");
+      const response = await initializeWebinarPayment(
+        slug, attendee.attendeeId, attendee.attendeeToken, offerId,
+      );
+      const sessionWithCheckout = {
+        ...attendee,
+        checkoutReference: response.reference,
+        checkoutOfferId: response.offerId || offerId,
+      };
       localStorage.setItem(sessionKey, JSON.stringify(sessionWithCheckout));
       setAttendee(sessionWithCheckout);
       window.location.assign(response.authorizationUrl);
     } catch (paymentError) {
-      setPaying(false);
+      setPayingOfferId("");
       setError(paymentError.message || "Could not start Paystack checkout.");
     }
   };
@@ -498,18 +520,39 @@ export default function PublicWebinar() {
                 </div>
                 <span className="absolute right-4 top-4 rounded-lg bg-black/70 px-2.5 py-1 font-mono text-xs text-white">{formatClock(currentTime)}</span>
               </div>
-              {offerVisible && offer && <div className="mt-4 rounded-2xl border border-emerald-200 bg-gradient-to-r from-emerald-50 to-white p-5 shadow-sm">
-                <p className="text-xs font-bold uppercase tracking-wider text-emerald-800">Next step</p>
-                <h2 className="mt-2 text-xl font-bold">{offer.headline || "Continue after the session"}</h2>
-                {offer.description && <p className="mt-2 text-sm leading-6 text-slate-600">{offer.description}</p>}
-                <OfferActionButton offer={offer} paying={paying} unlockedUrl={unlockedUrl} onClick={handleOffer} />
-              </div>}
+              {visibleOffers.map((offer) => {
+                const offerId = String(offer.offerId || "legacy");
+                return <div key={offerId} className="mt-4 rounded-2xl border border-emerald-200 bg-gradient-to-r from-emerald-50 to-white p-5 shadow-sm">
+                  <p className="text-xs font-bold uppercase tracking-wider text-emerald-800">Next step</p>
+                  <h2 className="mt-2 text-xl font-bold">{offer.headline || "Continue after the session"}</h2>
+                  {offer.description && <p className="mt-2 text-sm leading-6 text-slate-600">{offer.description}</p>}
+                  <OfferActionButton
+                    offer={offer}
+                    paying={Boolean(payingOfferId)}
+                    unlockedUrl={unlockedOffers[offerId]}
+                    onClick={() => handleOffer(offer)}
+                  />
+                </div>;
+              })}
               {error && <p role="alert" className="mt-3 rounded-xl bg-rose-950 px-4 py-3 text-sm text-rose-200">{error}</p>}
             </section>
 
             <aside className="flex min-h-[480px] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
               <header className="border-b border-slate-200 px-4 py-4"><h2 className="font-bold text-slate-900">Session notes & Q&A</h2><p className="mt-1 text-xs text-slate-600">Timed host notes and your messages.</p></header>
-              {offerVisible && offer && <div className="border-b border-emerald-100 bg-emerald-50 p-4"><p className="text-xs font-bold uppercase text-emerald-800">Offer available</p><p className="mt-1 text-sm font-semibold text-slate-900">{offer.headline || "Continue after the session"}</p><OfferActionButton offer={offer} paying={paying} unlockedUrl={unlockedUrl} onClick={handleOffer} compact /></div>}
+              {visibleOffers.map((offer) => {
+                const offerId = String(offer.offerId || "legacy");
+                return <div key={offerId} className="border-b border-emerald-100 bg-emerald-50 p-4">
+                  <p className="text-xs font-bold uppercase text-emerald-800">Offer available</p>
+                  <p className="mt-1 text-sm font-semibold text-slate-900">{offer.headline || "Continue after the session"}</p>
+                  <OfferActionButton
+                    offer={offer}
+                    paying={Boolean(payingOfferId)}
+                    unlockedUrl={unlockedOffers[offerId]}
+                    onClick={() => handleOffer(offer)}
+                    compact
+                  />
+                </div>;
+              })}
               <div className="flex-1 space-y-3 overflow-y-auto p-4">
                 {visiblePrompts.map((prompt, index) => <article key={`${prompt.timestampSec}-${index}`} className="rounded-xl border border-indigo-100 bg-indigo-50 p-3"><div className="flex items-center justify-between gap-2"><span className="rounded-full bg-indigo-100 px-2 py-1 text-[10px] font-bold uppercase text-indigo-800">{prompt.label || "Host Note"}</span><span className="font-mono text-[11px] text-slate-500">{formatClock(prompt.timestampSec)}</span></div><p className="mt-2 text-sm leading-6 text-slate-800">{prompt.message}</p></article>)}
                 {messages.map((message, index) => <article key={`${message.createdAt}-${index}`} className="rounded-xl border border-slate-200 bg-slate-50 p-3"><div className="flex justify-between text-[11px] text-slate-500"><span>{attendee.fullName || "You"}</span><span>{formatClock(message.timestampSec)}</span></div><p className="mt-1 text-sm text-slate-800">{message.text}</p></article>)}

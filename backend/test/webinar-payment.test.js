@@ -11,7 +11,7 @@ import {
 test("payment return waits for webhook reconciliation after provider success", async () => {
   const webinar = {
     _id: "65e9a1f687f2b1d5e0abc001",
-    offer: { amountNgn: 2500, destinationUrl: "https://example.com/access" },
+    offer: { actionType: "paystack", amountNgn: 2500, destinationUrl: "https://example.com/access" },
   };
   const attendee = {
     _id: "65e9a1f687f2b1d5e0abc002",
@@ -48,7 +48,7 @@ test("payment return waits for webhook reconciliation after provider success", a
 test("payment return reports a provider-confirmed unsuccessful checkout without unlocking", async () => {
   const webinar = {
     _id: "65e9a1f687f2b1d5e0abc001",
-    offer: { amountNgn: 2500, destinationUrl: "https://example.com/access" },
+    offer: { actionType: "paystack", amountNgn: 2500, destinationUrl: "https://example.com/access" },
   };
   const attendee = {
     _id: "65e9a1f687f2b1d5e0abc002",
@@ -77,7 +77,7 @@ test("payment return reports a provider-confirmed unsuccessful checkout without 
 test("payment return never exposes the destination for an unmatched reference", async () => {
   const webinar = {
     _id: "65e9a1f687f2b1d5e0abc001",
-    offer: { amountNgn: 2500, destinationUrl: "https://example.com/access" },
+    offer: { actionType: "paystack", amountNgn: 2500, destinationUrl: "https://example.com/access" },
   };
   const attendee = {
     _id: "65e9a1f687f2b1d5e0abc002",
@@ -115,6 +115,45 @@ test("payment return reveals destination only after webhook reconciliation", asy
     unlocked: true,
     destinationUrl: "https://example.com/access",
   });
+});
+
+test("offer payment unlocks only the offer selected at checkout", async () => {
+  const webinar = {
+    offers: [
+      { offerId: "starter", enabled: true, actionType: "paystack", destinationUrl: "https://example.com/starter", amountNgn: 1000 },
+      { offerId: "premium", enabled: true, actionType: "paystack", destinationUrl: "https://example.com/premium", amountNgn: 2500 },
+    ],
+  };
+  const attendee = {
+    paymentStatus: "paid",
+    offerPayments: [{
+      offerId: "starter",
+      checkoutReference: "starter-ref",
+      paystackReference: "starter-ref",
+      status: "paid",
+    }],
+  };
+
+  const unlocked = await resolveWebinarPaymentReturn({
+    webinar,
+    attendee,
+    offerId: "starter",
+    reference: "starter-ref",
+  });
+  const otherOffer = await resolveWebinarPaymentReturn({
+    webinar,
+    attendee,
+    offerId: "premium",
+    reference: "starter-ref",
+    verify: async () => assert.fail("A reference for another offer must not be verified."),
+  });
+
+  assert.deepEqual(unlocked, {
+    status: "paid",
+    unlocked: true,
+    destinationUrl: "https://example.com/starter",
+  });
+  assert.deepEqual(otherOffer, { status: "processing", unlocked: false });
 });
 
 test("webinar payment reconciliation checks amount and currency before unlocking", { concurrency: false }, async () => {

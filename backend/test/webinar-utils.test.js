@@ -26,6 +26,17 @@ test("public Paystack webinar metadata never contains the gated destination", ()
   assert.equal(Object.hasOwn(publicWebinar.offer, "destinationUrl"), false);
 });
 
+test("public webinar metadata preserves multiple offers without exposing Paystack destinations", () => {
+  const publicWebinar = toPublicWebinar({
+    offers: [
+      { offerId: "starter", actionType: "paystack", destinationUrl: "https://example.com/starter" },
+      { offerId: "premium", actionType: "external_link", destinationUrl: "https://example.com/premium" },
+    ],
+  });
+  assert.equal(Object.hasOwn(publicWebinar.offers[0], "destinationUrl"), false);
+  assert.equal(publicWebinar.offers[1].destinationUrl, "https://example.com/premium");
+});
+
 test("public direct-link offers retain their configured destination", () => {
   const publicWebinar = toPublicWebinar({
     offer: {

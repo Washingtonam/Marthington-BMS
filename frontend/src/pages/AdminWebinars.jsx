@@ -20,6 +20,17 @@ import {
   uploadWebinarVideo,
 } from "../api/webinars.js";
 
+const blankOffer = () => ({
+  enabled: true,
+  revealAtSec: 0,
+  headline: "",
+  description: "",
+  buttonText: "Get Instant Access",
+  actionType: "external_link",
+  amountNgn: "",
+  destinationUrl: "",
+});
+
 const blankWebinar = () => ({
   title: "",
   slug: "",
@@ -34,16 +45,7 @@ const blankWebinar = () => ({
   videoUrl: "",
   videoDurationSec: null,
   pinnedPrompts: [],
-  offer: {
-    enabled: true,
-    revealAtSec: 0,
-    headline: "",
-    description: "",
-    buttonText: "Get Instant Access",
-    actionType: "external_link",
-    amountNgn: "",
-    destinationUrl: "",
-  },
+  offers: [blankOffer()],
   isActive: true,
 });
 
@@ -179,8 +181,21 @@ export default function AdminWebinars() {
     }));
   };
 
-  const updateOffer = (key, value) =>
-    setForm((current) => ({ ...current, offer: { ...current.offer, [key]: value } }));
+  const updateOffer = (index, key, value) =>
+    setForm((current) => ({
+      ...current,
+      offers: current.offers.map((offer, row) => row === index ? { ...offer, [key]: value } : offer),
+    }));
+
+  const addOffer = () => setForm((current) => ({
+    ...current,
+    offers: [...current.offers, blankOffer()],
+  }));
+
+  const removeOffer = (index) => setForm((current) => ({
+    ...current,
+    offers: current.offers.filter((_offer, row) => row !== index),
+  }));
 
   const openCreate = () => {
     setEditingId("");
@@ -195,7 +210,10 @@ export default function AdminWebinars() {
     setForm({
       ...blankWebinar(),
       ...webinar,
-      offer: { ...blankWebinar().offer, ...webinar.offer },
+      offers: (webinar.offers?.length
+        ? webinar.offers
+        : webinar.offer ? [{ ...webinar.offer, offerId: "legacy" }] : [])
+        .map((offer) => ({ ...blankOffer(), ...offer })),
       pinnedPrompts: (webinar.pinnedPrompts || []).map((prompt) => ({ ...prompt })),
     });
     setSlugEdited(true);
@@ -273,11 +291,11 @@ export default function AdminWebinars() {
     const payload = {
       ...form,
       slug: slugify(form.slug || form.title),
-      offer: {
-        ...form.offer,
-        revealAtSec: Number(form.offer.revealAtSec),
-        ...(form.offer.actionType === "paystack" ? { amountNgn: Number(form.offer.amountNgn) } : {}),
-      },
+      offers: form.offers.map((offer) => ({
+        ...offer,
+        revealAtSec: Number(offer.revealAtSec),
+        ...(offer.actionType === "paystack" ? { amountNgn: Number(offer.amountNgn) } : {}),
+      })),
       jitDelaySeconds: Number(form.jitDelaySeconds),
       pinnedPrompts: form.pinnedPrompts.map((prompt) => ({
         ...prompt,
@@ -680,16 +698,21 @@ export default function AdminWebinars() {
               </div>
 
               <div className="space-y-3 rounded-xl bg-slate-50 p-4 md:col-span-2">
-                <div className="flex items-center justify-between"><div><h3 className="font-bold text-slate-900">Timed offer</h3><p className="text-xs text-slate-500">The destination stays private until a Paystack payment is verified.</p></div><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={form.offer.enabled} onChange={(event) => updateOffer("enabled", event.target.checked)} />Enabled</label></div>
-                <div className="grid gap-3 md:grid-cols-2">
-                  <label className="text-xs font-semibold text-slate-600">Reveal at (mm:ss)<input required value={toClock(form.offer.revealAtSec)} onChange={(event) => { const seconds = fromClock(event.target.value); if (seconds != null) updateOffer("revealAtSec", seconds); }} className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm font-normal" /></label>
-                  <label className="text-xs font-semibold text-slate-600">Action type<select value={form.offer.actionType} onChange={(event) => updateOffer("actionType", event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm font-normal"><option value="external_link">Direct external link</option><option value="paystack">Paystack checkout</option></select></label>
-                  <label className="text-xs font-semibold text-slate-600">Offer headline<input value={form.offer.headline} onChange={(event) => updateOffer("headline", event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm font-normal" /></label>
-                  <label className="text-xs font-semibold text-slate-600">Button text<input value={form.offer.buttonText} onChange={(event) => updateOffer("buttonText", event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm font-normal" /></label>
-                  <label className="text-xs font-semibold text-slate-600 md:col-span-2">Description<textarea value={form.offer.description} onChange={(event) => updateOffer("description", event.target.value)} rows={2} className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm font-normal" /></label>
-                  {form.offer.actionType === "paystack" && <label className="text-xs font-semibold text-slate-600">Price (NGN)<input type="number" min="1" step="1" required value={form.offer.amountNgn} onChange={(event) => updateOffer("amountNgn", event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm font-normal" /></label>}
-                  <label className="text-xs font-semibold text-slate-600 md:col-span-2">Destination URL<input type="url" required value={form.offer.destinationUrl} onChange={(event) => updateOffer("destinationUrl", event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm font-normal" /></label>
-                </div>
+                <div className="flex items-center justify-between gap-3"><div><h3 className="font-bold text-slate-900">Timed offers</h3><p className="text-xs text-slate-500">Each offer appears at its reveal time. Paystack destinations stay private until payment is verified.</p></div><button type="button" onClick={addOffer} className="inline-flex shrink-0 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-bold"><FiPlus />Add offer</button></div>
+                {form.offers.map((offer, index) => (
+                  <section key={offer.offerId || index} aria-label={`Timed offer ${index + 1}`} className="space-y-3 rounded-xl border border-slate-200 bg-white p-3">
+                    <div className="flex items-center justify-between gap-3"><h4 className="text-sm font-bold text-slate-800">Offer {index + 1}</h4><div className="flex items-center gap-4"><label className="flex items-center gap-2 text-xs font-semibold text-slate-600"><input type="checkbox" checked={offer.enabled} onChange={(event) => updateOffer(index, "enabled", event.target.checked)} />Enabled</label><button type="button" aria-label={`Remove offer ${index + 1}`} onClick={() => removeOffer(index)} className="rounded-lg p-2 text-rose-700 hover:bg-rose-50"><FiTrash2 /></button></div></div>
+                    <div className="grid gap-3 md:grid-cols-2">
+                      <label className="text-xs font-semibold text-slate-600">Reveal at (mm:ss)<input required value={toClock(offer.revealAtSec)} onChange={(event) => { const seconds = fromClock(event.target.value); if (seconds != null) updateOffer(index, "revealAtSec", seconds); }} className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm font-normal" /></label>
+                      <label className="text-xs font-semibold text-slate-600">Action type<select value={offer.actionType} onChange={(event) => updateOffer(index, "actionType", event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm font-normal"><option value="external_link">Direct external link</option><option value="paystack">Paystack checkout</option></select></label>
+                      <label className="text-xs font-semibold text-slate-600">Offer headline<input value={offer.headline} onChange={(event) => updateOffer(index, "headline", event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm font-normal" /></label>
+                      <label className="text-xs font-semibold text-slate-600">Button text<input value={offer.buttonText} onChange={(event) => updateOffer(index, "buttonText", event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm font-normal" /></label>
+                      <label className="text-xs font-semibold text-slate-600 md:col-span-2">Description<textarea value={offer.description} onChange={(event) => updateOffer(index, "description", event.target.value)} rows={2} className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm font-normal" /></label>
+                      {offer.actionType === "paystack" && <label className="text-xs font-semibold text-slate-600">Price (NGN)<input type="number" min="1" step="1" required value={offer.amountNgn} onChange={(event) => updateOffer(index, "amountNgn", event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm font-normal" /></label>}
+                      <label className="text-xs font-semibold text-slate-600 md:col-span-2">Destination URL<input type="url" required value={offer.destinationUrl} onChange={(event) => updateOffer(index, "destinationUrl", event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm font-normal" /></label>
+                    </div>
+                  </section>
+                ))}
               </div>
               <label className="flex items-center gap-2 text-sm font-semibold text-slate-700 md:col-span-2"><input type="checkbox" checked={form.isActive} onChange={(event) => updateForm("isActive", event.target.checked)} />Publish webinar for public registration</label>
             </div>
