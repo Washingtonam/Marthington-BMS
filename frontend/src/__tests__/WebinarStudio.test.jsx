@@ -11,6 +11,7 @@ import WebinarStudio, {
   downloadRecordedVideo,
   getPersonCategoryIndex,
   getPipRect,
+  getSupportedRecordingMimeTypes,
   movePipGeometry,
   resizePipGeometry,
 } from "../components/WebinarStudio.jsx";
@@ -49,6 +50,18 @@ afterEach(() => {
 });
 
 describe("Webinar browser studio", () => {
+  it("prefers native MP4 recording and keeps WebM as a fallback", () => {
+    const mp4AndWebmSupported = getSupportedRecordingMimeTypes(
+      (type) => type.startsWith("video/mp4") || type.startsWith("video/webm")
+    );
+    expect(mp4AndWebmSupported[0]).toBe("video/mp4;codecs=avc1.42E01E,mp4a.40.2");
+
+    const onlyWebmSupported = getSupportedRecordingMimeTypes(
+      (type) => type.startsWith("video/webm")
+    );
+    expect(onlyWebmSupported[0]).toBe("video/webm;codecs=vp9,opus");
+  });
+
   it("keeps the Selfie Segmenter's person category and removes its background category", () => {
     const labels = new Uint8Array(100).fill(0);
     for (let y = 2; y < 8; y += 1) {

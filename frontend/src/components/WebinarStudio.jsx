@@ -5,14 +5,17 @@ import { uploadWebinarVideo } from "../api/webinars.js";
 const MODEL_URL = "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/1/selfie_segmenter.tflite";
 const WASM_URL = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.3.0/wasm";
 const MIME_TYPES = [
+  "video/mp4;codecs=avc1.42E01E,mp4a.40.2",
+  "video/mp4",
   "video/webm;codecs=vp9,opus",
   "video/webm;codecs=vp8,opus",
   "video/webm",
-  "video/mp4;codecs=avc1.42E01E,mp4a.40.2",
-  "video/mp4",
 ];
 
 const getRecordedVideoExtension = (type) => type?.toLowerCase().includes("mp4") ? "mp4" : "webm";
+
+export const getSupportedRecordingMimeTypes = (isTypeSupported) =>
+  MIME_TYPES.filter((type) => typeof isTypeSupported === "function" && isTypeSupported(type));
 
 export const downloadRecordedVideo = (blob, timestamp = new Date()) => {
   const objectUrl = URL.createObjectURL(blob);
@@ -277,7 +280,7 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
 
   useEffect(() => {
     const supportedTypes = typeof MediaRecorder !== "undefined" && typeof MediaRecorder.isTypeSupported === "function"
-      ? MIME_TYPES.filter((type) => MediaRecorder.isTypeSupported(type))
+      ? getSupportedRecordingMimeTypes(MediaRecorder.isTypeSupported.bind(MediaRecorder))
       : [];
     setCompatibility({
       screen: Boolean(navigator.mediaDevices?.getDisplayMedia),
