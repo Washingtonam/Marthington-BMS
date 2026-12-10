@@ -299,6 +299,10 @@ describe("Webinar browser studio", () => {
       fireEvent.click(await screen.findByRole("button", { name: /Share screen and prepare/ }));
       fireEvent.click(screen.getByRole("tab", { name: "Camera" }));
       fireEvent.click(await screen.findByRole("button", { name: "Blur background" }));
+      const blurSlider = screen.getByLabelText("Background blur amount");
+      expect(blurSlider.value).toBe("22");
+      fireEvent.change(blurSlider, { target: { value: "32" } });
+      expect(screen.getByText("32px")).toBeTruthy();
 
       await waitFor(() => expect(segmentationApi.createFromOptions).toHaveBeenCalled());
       await waitFor(() => expect(screen.queryByText(/Preparing background segmentation/)).toBeNull());

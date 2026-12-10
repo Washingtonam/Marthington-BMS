@@ -229,6 +229,7 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
   const [presenterSide, setPresenterSide] = useState(standalone ? "left" : "right");
   const [stageFill, setStageFill] = useState("#111827");
   const [backgroundMode, setBackgroundMode] = useState("original");
+  const [blurAmount, setBlurAmount] = useState(22);
   const [backgroundFile, setBackgroundFile] = useState("");
   const [segmentationReady, setSegmentationReady] = useState(false);
   const [capturing, setCapturing] = useState(false);
@@ -265,7 +266,7 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
 
   settingsRef.current = {
     backgroundMode, pictureInPicture, cameraEnabled, layoutMode, pipGeometry,
-    pipShape, splitRatio, presenterSide, stageFill, watermark: standalone,
+    pipShape, splitRatio, presenterSide, stageFill, blurAmount, watermark: standalone,
     presentationCanvas: pptSlideCanvasRef.current,
   };
 
@@ -639,9 +640,17 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
             if (settings.backgroundMode === "virtual" && image?.complete && image.naturalWidth) {
               drawCover(layeredContext, image, 0, 0, layered.width, layered.height);
             } else {
+              const blurPadding = Math.ceil(settings.blurAmount * 2);
               layeredContext.save();
-              layeredContext.filter = "blur(14px)";
-              drawCover(layeredContext, cameraVideo, -18, -18, layered.width + 36, layered.height + 36);
+              layeredContext.filter = `blur(${settings.blurAmount}px)`;
+              drawCover(
+                layeredContext,
+                cameraVideo,
+                -blurPadding,
+                -blurPadding,
+                layered.width + blurPadding * 2,
+                layered.height + blurPadding * 2,
+              );
               layeredContext.restore();
             }
             personContext.clearRect(0, 0, person.width, person.height);
@@ -1368,6 +1377,22 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
               <div className="mt-3 grid grid-cols-3 gap-2">
                 {[["original", "Original"], ["blur", "Blur background"], ["virtual", "Virtual image"]].map(([value, label]) => <button key={value} type="button" disabled={!cameraEnabled || !capturing && starting} onClick={() => { segmentationFailedRef.current = false; setBackgroundMode(value); }} className={`rounded-lg border px-2 py-2 text-xs font-semibold ${backgroundMode === value ? "border-emerald-600 bg-emerald-50 text-emerald-900" : "border-slate-200 text-slate-600"}`}>{label}</button>)}
               </div>
+              {backgroundMode === "blur" && (
+                <label className="mt-3 block text-xs font-semibold text-slate-600">
+                  Blur amount
+                  <input
+                    aria-label="Background blur amount"
+                    type="range"
+                    min="0"
+                    max="40"
+                    step="1"
+                    value={blurAmount}
+                    onChange={(event) => setBlurAmount(Number(event.target.value))}
+                    className="mt-1 w-full"
+                  />
+                  <span className="font-normal">{blurAmount}px</span>
+                </label>
+              )}
               {backgroundMode === "virtual" && <label className="mt-3 block text-xs font-semibold text-slate-600">Choose virtual background<input type="file" accept="image/*" onChange={(event) => chooseBackground(event.target.files?.[0])} className="mt-1 block w-full text-xs" />{backgroundFile && <span className="mt-1 block font-normal">{backgroundFile}</span>}</label>}
               <p className="mt-2 text-[11px] leading-4 text-slate-500">Background effects are applied behind the presenter. If a frame has no usable person mask, that frame keeps the original camera while segmentation retries.</p>
               {capturing && backgroundMode !== "original" && !segmentationReady && <p className="mt-2 text-xs text-slate-500">Preparing background segmentation…</p>}
