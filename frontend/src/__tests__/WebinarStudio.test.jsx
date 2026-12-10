@@ -6,6 +6,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import WebinarStudio, {
   clampPipGeometry,
   clampSplitRatio,
+  createValidatedPersonConfidenceMask,
   createValidatedPersonMask,
   downloadRecordedVideo,
   getPipRect,
@@ -69,6 +70,15 @@ describe("Webinar browser studio", () => {
 
     expect(Array.from(mask.data).filter((_value, index) => index % 4 === 3))
       .toEqual([0, 255, 0, 255]);
+  });
+
+  it("uses person confidence as a soft foreground alpha and rejects empty masks", () => {
+    const mask = createValidatedPersonConfidenceMask(new Float32Array([0, 0.25, 0.5, 1]), 2, 2);
+
+    expect(Array.from(mask.data).filter((_value, index) => index % 4 === 3))
+      .toEqual([0, 64, 128, 255]);
+    expect(createValidatedPersonConfidenceMask(new Float32Array(4), 2, 2)).toBeNull();
+    expect(createValidatedPersonConfidenceMask(new Float32Array(3), 2, 2)).toBeNull();
   });
 
   it("clamps normalized camera geometry and preserves its shape while moving and resizing", () => {

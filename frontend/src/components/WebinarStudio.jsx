@@ -96,6 +96,22 @@ export const createValidatedPersonMask = (labels, width, height, personLabel) =>
   return { data: rgba, width, height, personLabel };
 };
 
+export const createValidatedPersonConfidenceMask = (confidence, width, height) => {
+  if (!width || !height || confidence.length !== width * height) return null;
+  const rgba = new Uint8ClampedArray(confidence.length * 4);
+  let hasForeground = false;
+  confidence.forEach((value, index) => {
+    const alpha = Math.round(Math.min(1, Math.max(0, value)) * 255);
+    if (alpha > 0) hasForeground = true;
+    const offset = index * 4;
+    rgba[offset] = 255;
+    rgba[offset + 1] = 255;
+    rgba[offset + 2] = 255;
+    rgba[offset + 3] = alpha;
+  });
+  return hasForeground ? { data: rgba, width, height } : null;
+};
+
 const getCoverCrop = (sourceWidth, sourceHeight, targetWidth, targetHeight) => {
   const sourceRatio = sourceWidth / sourceHeight;
   const targetRatio = targetWidth / targetHeight;
@@ -155,7 +171,7 @@ const createSegmenter = async () => {
     baseOptions: { modelAssetPath: MODEL_URL, delegate: "GPU" },
     runningMode: "VIDEO",
     outputCategoryMask: true,
-    outputConfidenceMasks: false,
+    outputConfidenceMasks: true,
   };
   try {
     return await ImageSegmenter.createFromOptions(vision, options);
@@ -414,17 +430,24 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
     if (backgroundImageRef.current?.src?.startsWith("blob:")) URL.revokeObjectURL(backgroundImageRef.current.src);
   }, []);
 
-  const createMask = (categoryMask) => {
-    const width = categoryMask.width;
-    const height = categoryMask.height;
-    if (!width || !height) return false;
-    const validatedMask = createValidatedPersonMask(
+  const createMask = (result) => {
+    const confidenceMask = result.confidenceMasks?.[SELFIE_PERSON_CATEGORY_INDEX];
+    const categoryMask = result.categoryMask;
+    const mask = confidenceMask
+      ? createValidatedPersonConfidenceMask(
+        confidenceMask.getAsFloat32Array(),
+        confidenceMask.width,
+        confidenceMask.height,
+      )
+      : null;
+    const validatedMask = mask || (categoryMask && createValidatedPersonMask(
       categoryMask.getAsUint8Array(),
-      width,
-      height,
+      categoryMask.width,
+      categoryMask.height,
       SELFIE_PERSON_CATEGORY_INDEX,
-    );
+    ));
     if (!validatedMask) return false;
+    const { width, height } = validatedMask;
     if (!maskCanvasRef.current || maskCanvasRef.current.width !== width || maskCanvasRef.current.height !== height) {
       maskCanvasRef.current = document.createElement("canvas");
       maskCanvasRef.current.width = width;
@@ -587,7 +610,7 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
             try {
               segmenterRef.current.segmentForVideo(cameraVideo, timestamp, (result) => {
                 try {
-                  maskUpdated = Boolean(result.categoryMask && createMask(result.categoryMask));
+                  maskUpdated = createMask(result);
                 } finally {
                   result.close();
                 }
