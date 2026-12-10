@@ -235,6 +235,7 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
   const [uploadProgress, setUploadProgress] = useState(0);
   const [error, setError] = useState("");
   const [studioNotice, setStudioNotice] = useState("");
+  const [activeStudioTab, setActiveStudioTab] = useState("teleprompter");
   const [teleprompterScript, setTeleprompterScript] = useState("");
   const [teleprompterPlaying, setTeleprompterPlaying] = useState(false);
   const [teleprompterSpeed, setTeleprompterSpeed] = useState(36);
@@ -993,18 +994,19 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
   const currentPipGeometry = clampPipGeometry(pipGeometry, getCanvasAspect(), pipShape);
 
   return (
-    <div className={standalone ? "presentation-recorder-shell" : "fixed inset-0 z-[90] flex items-start justify-center overflow-y-auto bg-slate-950/80 p-3 sm:p-6"}>
-      <section className={`my-4 w-full ${standalone ? "max-w-7xl" : "max-w-6xl"} overflow-hidden rounded-2xl bg-white shadow-2xl`}>
-        <header className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
+    <div className={standalone ? "presentation-recorder-shell" : "fixed inset-0 z-[90] flex items-center justify-center overflow-hidden bg-slate-950/80 p-3 sm:p-4"}>
+      <section className={`flex h-full w-full min-h-0 flex-col ${standalone ? "max-w-7xl" : "max-w-6xl"} overflow-hidden rounded-2xl bg-white shadow-2xl`}>
+        <header className="flex shrink-0 items-center justify-between border-b border-slate-200 px-4 py-3 sm:px-5">
           <div><h2 className="text-xl font-bold text-slate-950">Recording studio</h2><p className="mt-1 text-xs text-slate-500">Record your presentation and camera for later playback; this is not a live broadcast.</p></div>
           <button type="button" onClick={onClose} aria-label="Close recording studio" className="rounded-lg p-2 text-slate-500 hover:bg-slate-100"><FiX /></button>
         </header>
-        <div className="grid gap-5 p-5 lg:grid-cols-[minmax(0,1.35fr)_minmax(280px,0.65fr)]">
-          <div className="space-y-3">
+        <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(0,1fr)_minmax(0,0.85fr)] gap-3 p-3 lg:grid-cols-[minmax(0,1.55fr)_minmax(320px,0.8fr)] lg:grid-rows-1">
+          <div className="flex min-h-0 flex-col gap-3">
             {recordedBlob ? (
-              <video ref={recordedVideoRef} controls playsInline className="w-full rounded-xl bg-black" aria-label="Recording preview" />
+              <video ref={recordedVideoRef} controls playsInline className="max-h-full w-full flex-1 rounded-xl bg-black object-contain" aria-label="Recording preview" />
             ) : (
-              <div className="relative">
+              <div className="flex min-h-0 flex-1 items-center justify-center">
+                <div className="relative aspect-video max-h-full w-full overflow-hidden rounded-xl bg-slate-950">
                 <canvas
                   ref={canvasRef}
                   width="1280"
@@ -1016,7 +1018,7 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
                   onPointerCancel={handleCanvasPointerEnd}
                   onKeyDown={handleCanvasKeyDown}
                   style={{ touchAction: "none" }}
-                  className="w-full rounded-xl bg-slate-950 focus:outline focus:outline-2 focus:outline-emerald-600"
+                  className="h-auto max-h-full w-full focus:outline focus:outline-2 focus:outline-emerald-600"
                   aria-label="Recording composition preview. Drag the camera to move it; drag its lower-right corner to resize. Use arrow keys to move and Shift plus left or right to resize."
                 />
                 {capturing && teleprompterScript.trim() && (
@@ -1052,11 +1054,12 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
                     </div>
                   </div>
                 )}
+                </div>
               </div>
             )}
             <video ref={screenVideoRef} muted playsInline className="hidden" />
             <video ref={cameraVideoRef} muted playsInline className="hidden" />
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex shrink-0 flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white p-2">
               {!capturing && !recordedBlob && <button type="button" disabled={!supported || starting} onClick={prepareCapture} className="inline-flex items-center gap-2 rounded-xl bg-emerald-700 px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50"><FiMonitor />{starting ? "Preparing capture…" : pptSlideCanvasRef.current ? "Prepare recording" : "Share screen and prepare"}</button>}
               {capturing && recordingState === "ready" && <button type="button" onClick={startRecording} className="inline-flex items-center gap-2 rounded-xl bg-rose-700 px-4 py-2.5 text-sm font-bold text-white"><span className="h-2 w-2 rounded-full bg-white" />Start recording</button>}
               {(isRecording || isPaused) && <button type="button" onClick={toggleRecording} className="inline-flex items-center gap-2 rounded-xl bg-amber-500 px-4 py-2.5 text-sm font-bold text-slate-950">{isRecording ? <><FiPause />Pause</> : <><FiPlay />Resume</>}</button>}
@@ -1070,7 +1073,33 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
             {recordedBlob && <p className="text-xs text-slate-500">Preview ready · {(recordedBlob.size / (1024 * 1024)).toFixed(1)} MB · {mimeType || recordedBlob.type || "browser format"}. Download a copy to edit offline; upload the finished MP4 or WebM from the webinar video picker.</p>}
           </div>
 
-          <aside className="space-y-4">
+          <aside className="flex min-h-0 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white">
+            <div role="tablist" aria-label="Recording controls" className="grid shrink-0 grid-cols-4 border-b border-slate-200 bg-slate-50 p-1">
+              {[
+                ["teleprompter", "Script"],
+                ["presentation", "Slides"],
+                ["camera", "Camera"],
+                ["setup", "Setup"],
+              ].map(([tab, label]) => (
+                <button
+                  key={tab}
+                  type="button"
+                  role="tab"
+                  id={`studio-tab-${tab}`}
+                  aria-selected={activeStudioTab === tab}
+                  aria-controls={`studio-panel-${tab}`}
+                  onClick={() => setActiveStudioTab(tab)}
+                  className={`rounded-lg px-2 py-2 text-xs font-bold ${activeStudioTab === tab ? "bg-white text-emerald-800 shadow-sm" : "text-slate-500 hover:text-slate-800"}`}
+                >{label}</button>
+              ))}
+            </div>
+            <section
+              id="studio-panel-setup"
+              role="tabpanel"
+              aria-labelledby="studio-tab-setup"
+              hidden={activeStudioTab !== "setup"}
+              className="min-h-0 flex-1 overflow-y-auto p-3"
+            >
             <div className="rounded-xl border border-slate-200 p-4">
               <h3 className="font-bold text-slate-900">Capture & permissions</h3>
               <ul className="mt-3 space-y-2 text-xs text-slate-600">
@@ -1081,7 +1110,15 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
               </ul>
               <p className="mt-3 rounded-lg bg-amber-50 p-3 text-xs leading-5 text-amber-900">Your browser will ask you to choose a screen/window. Enable shared audio in that picker if your browser offers it. Camera and microphone access are requested separately.</p>
             </div>
+            </section>
 
+            <section
+              id="studio-panel-teleprompter"
+              role="tabpanel"
+              aria-labelledby="studio-tab-teleprompter"
+              hidden={activeStudioTab !== "teleprompter"}
+              className="min-h-0 flex-1 overflow-y-auto p-3"
+            >
             <div className="rounded-xl border border-slate-200 p-4">
               <h3 className="font-bold text-slate-900">Teleprompter</h3>
               <label className="mt-3 block text-xs font-semibold text-slate-600">
@@ -1115,6 +1152,16 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
                 >
                   {teleprompterPlaying ? <><FiPause />Pause</> : <><FiPlay />Start</>}
                 </button>
+                <button
+                  type="button"
+                  disabled={!teleprompterScript.trim()}
+                  onClick={() => {
+                    if (teleprompterScrollRef.current) teleprompterScrollRef.current.scrollTop = 0;
+                    setTeleprompterPlaying(false);
+                  }}
+                  className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 disabled:opacity-50"
+                  aria-label="Reset teleprompter"
+                >Reset</button>
               </div>
               <label className="mt-3 block text-xs font-semibold text-slate-600">
                 Scroll speed
@@ -1145,7 +1192,15 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
                 The teleprompter is not part of the recording composition. With an uploaded PowerPoint, its slide is composited directly into the recording; otherwise, share the separate presentation window rather than this studio tab or your entire desktop.
               </p>
             </div>
+            </section>
 
+            <section
+              id="studio-panel-presentation"
+              role="tabpanel"
+              aria-labelledby="studio-tab-presentation"
+              hidden={activeStudioTab !== "presentation"}
+              className="min-h-0 flex-1 overflow-y-auto p-3"
+            >
             <div className="rounded-xl border border-slate-200 p-4">
               <h3 className="font-bold text-slate-900">PowerPoint</h3>
               <label className="mt-3 block text-xs font-semibold text-slate-600">
@@ -1163,7 +1218,7 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
               {powerPointError && <p role="alert" className="mt-2 text-xs text-rose-700">{powerPointError}</p>}
               <div
                 ref={pptxWrapperRef}
-                className="pptx-preview-controls-hidden mt-3 max-h-[340px] overflow-auto rounded-lg bg-slate-950"
+                className="pptx-preview-controls-hidden mt-3 max-h-[180px] overflow-auto rounded-lg bg-slate-950"
                 tabIndex={0}
                 aria-label="PowerPoint slide preview. Use left and right arrow keys to change slides."
                 onKeyDown={(event) => {
@@ -1215,7 +1270,15 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
               )}
               {powerPointSlideCount === 0 && !powerPointLoading && !powerPointError && <p className="mt-2 text-xs leading-5 text-slate-500">Upload a .pptx file to preview and control its slides here. Legacy .ppt files are not supported.</p>}
             </div>
+            </section>
 
+            <section
+              id="studio-panel-camera"
+              role="tabpanel"
+              aria-labelledby="studio-tab-camera"
+              hidden={activeStudioTab !== "camera"}
+              className="min-h-0 flex-1 overflow-y-auto p-3"
+            >
             <div className="rounded-xl border border-slate-200 p-4">
               <h3 className="font-bold text-slate-900">Camera and background</h3>
               <label className="mt-3 flex items-center gap-2 text-sm text-slate-700"><input type="checkbox" checked={cameraEnabled} onChange={(event) => setCameraEnabled(event.target.checked)} disabled={capturing || isRecording || isPaused} /><FiCamera />Include webcam in composition</label>
@@ -1297,6 +1360,7 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
               <p className="mt-2 text-[11px] leading-4 text-slate-500">Background effects are applied behind the presenter. If a frame has no usable person mask, that frame keeps the original camera while segmentation retries.</p>
               {capturing && backgroundMode !== "original" && !segmentationReady && <p className="mt-2 text-xs text-slate-500">Preparing background segmentation…</p>}
             </div>
+            </section>
           </aside>
         </div>
         {(error || studioNotice) && <div className="space-y-2 px-5 pb-5">{error && <p role="alert" className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-800">{error}</p>}{studioNotice && <p role="status" className="rounded-lg bg-slate-100 px-3 py-2 text-sm text-slate-700">{studioNotice}</p>}</div>}

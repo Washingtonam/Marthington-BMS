@@ -743,21 +743,26 @@
 }
 
 .presentation-studio-page {
-  min-height: 100vh;
+  display: flex;
+  height: 100dvh;
+  flex-direction: column;
+  overflow: hidden;
   background: #0b1216;
   color: #f1f5f2;
 }
 
 .presentation-recorder-shell {
   display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
   justify-content: center;
-  padding: 10px clamp(12px, 2vw, 28px);
+  padding: 8px clamp(12px, 2vw, 28px);
 }
 
 .presentation-recorder-shell > section {
+  width: 100%;
   max-width: 1600px;
-  margin-top: 0;
-  margin-bottom: 0;
+  max-height: 100%;
 }
 
 .pptx-preview-controls-hidden .pptx-preview-wrapper-next,

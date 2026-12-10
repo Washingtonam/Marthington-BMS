@@ -138,6 +138,7 @@ describe("Webinar browser studio", () => {
 
   it("rejects legacy PowerPoint files with a clear format message", async () => {
     render(<WebinarStudio onClose={vi.fn()} onVideoReady={vi.fn()} />);
+    fireEvent.click(screen.getByRole("tab", { name: "Slides" }));
     fireEvent.change(screen.getByLabelText("Upload PowerPoint"), {
       target: { files: [new File(["legacy"], "slides.ppt")] },
     });
@@ -203,6 +204,7 @@ describe("Webinar browser studio", () => {
     });
 
     render(<WebinarStudio onClose={vi.fn()} onVideoReady={vi.fn()} />);
+    fireEvent.click(screen.getByRole("tab", { name: "Slides" }));
     const presentation = new File(["pptx"], "presentation.pptx");
     Object.defineProperty(presentation, "arrayBuffer", {
       value: vi.fn(async () => new ArrayBuffer(4)),
@@ -218,8 +220,10 @@ describe("Webinar browser studio", () => {
     expect(await screen.findByText("Slide 2 of 4")).toBeTruthy();
     expect(previewer.renderSingleSlide).toHaveBeenLastCalledWith(1);
     expect(screen.getByRole("button", { name: "Previous slide" }).disabled).toBe(false);
+    fireEvent.click(screen.getByRole("tab", { name: "Camera" }));
     fireEvent.click(screen.getByLabelText("Include webcam in composition"));
     fireEvent.click(screen.getByLabelText("Include microphone"));
+    fireEvent.click(screen.getByRole("tab", { name: "Slides" }));
     fireEvent.click(screen.getByRole("button", { name: "Prepare recording" }));
     fireEvent.click(await screen.findByRole("button", { name: "Start recording" }));
     fireEvent.change(screen.getByLabelText("Seconds per slide"), { target: { value: "5" } });
@@ -288,33 +292,37 @@ describe("Webinar browser studio", () => {
 
     try {
       render(<WebinarStudio onClose={vi.fn()} onVideoReady={vi.fn()} />);
-    fireEvent.change(screen.getByLabelText("Teleprompter script"), {
-      target: { value: "Opening remarks\nSecond line" }
-    });
+      fireEvent.change(screen.getByLabelText("Teleprompter script"), {
+        target: { value: "Opening remarks\nSecond line" },
+      });
       fireEvent.click(await screen.findByRole("button", { name: /Share screen and prepare/ }));
+      fireEvent.click(screen.getByRole("tab", { name: "Camera" }));
       fireEvent.click(await screen.findByRole("button", { name: "Blur background" }));
 
       await waitFor(() => expect(segmentationApi.createFromOptions).toHaveBeenCalled());
       await waitFor(() => expect(screen.queryByText(/Preparing background segmentation/)).toBeNull());
-    const overlay = await screen.findByRole("region", { name: "Teleprompter overlay" });
-    expect(document.querySelector("canvas").contains(overlay)).toBe(false);
-    expect(screen.getByRole("button", { name: "Start teleprompter" }).disabled).toBe(false);
+      fireEvent.click(screen.getByRole("tab", { name: "Script" }));
+      const overlay = await screen.findByRole("region", { name: "Teleprompter overlay" });
+      expect(document.querySelector("canvas").contains(overlay)).toBe(false);
+      expect(screen.getByRole("button", { name: "Start teleprompter" }).disabled).toBe(false);
+      expect(screen.getByRole("button", { name: "Reset teleprompter" }).disabled).toBe(false);
 
-    fireEvent.change(screen.getByLabelText("Teleprompter speed"), { target: { value: "72" } });
-    fireEvent.change(screen.getByLabelText("Teleprompter font size"), { target: { value: "38" } });
-    fireEvent.change(screen.getByLabelText("Teleprompter transparency"), { target: { value: "60" } });
-    fireEvent.change(screen.getByLabelText("Teleprompter overlay width"), { target: { value: "82" } });
-    fireEvent.change(screen.getByLabelText("Teleprompter overlay height"), { target: { value: "45" } });
-    expect(overlay.style.fontSize).toBe("38px");
-    expect(overlay.style.backgroundColor).toBe("rgba(15, 23, 42, 0.6)");
-    expect(overlay.style.width).toBe("82%");
-    expect(overlay.style.height).toBe("45%");
+      fireEvent.change(screen.getByLabelText("Teleprompter speed"), { target: { value: "72" } });
+      fireEvent.change(screen.getByLabelText("Teleprompter font size"), { target: { value: "38" } });
+      fireEvent.change(screen.getByLabelText("Teleprompter transparency"), { target: { value: "60" } });
+      fireEvent.change(screen.getByLabelText("Teleprompter overlay width"), { target: { value: "82" } });
+      fireEvent.change(screen.getByLabelText("Teleprompter overlay height"), { target: { value: "45" } });
+      expect(overlay.style.fontSize).toBe("38px");
+      expect(overlay.style.backgroundColor).toBe("rgba(15, 23, 42, 0.6)");
+      expect(overlay.style.width).toBe("82%");
+      expect(overlay.style.height).toBe("45%");
 
-    fireEvent.click(screen.getByRole("button", { name: "Start teleprompter" }));
-    expect(screen.getByRole("button", { name: "Pause teleprompter" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Pause teleprompter" }));
-    expect(screen.getByRole("button", { name: "Start teleprompter" })).toBeTruthy();
-    expect(screen.getByText(/Upload a \.pptx file to preview and control its slides here/)).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Start teleprompter" }));
+      expect(screen.getByRole("button", { name: "Pause teleprompter" })).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Pause teleprompter" }));
+      expect(screen.getByRole("button", { name: "Start teleprompter" })).toBeTruthy();
+      fireEvent.click(screen.getByRole("tab", { name: "Slides" }));
+      expect(screen.getByText(/Upload a \.pptx file to preview and control its slides here/)).toBeTruthy();
     } finally {
       cleanup();
       if (mediaDevicesDescriptor) {
