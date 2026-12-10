@@ -77,17 +77,7 @@ export const clampSplitRatio = (ratio) => {
   return Math.min(MAX_SPLIT_RATIO, Math.max(MIN_SPLIT_RATIO, Number.isFinite(requestedRatio) ? requestedRatio : 0.5));
 };
 
-export const resolvePersonCategoryIndex = (categoryLabels) => {
-  if (categoryLabels?.length) {
-    const personIndices = categoryLabels.reduce((indices, label, index) => {
-      if (/\bperson\b/i.test(label)) indices.push(index);
-      return indices;
-    }, []);
-    return personIndices.length === 1 ? personIndices[0] : null;
-  }
-  // The configured MediaPipe Selfie Segmenter defines background at 0 and person at 1.
-  return 1;
-};
+export const SELFIE_PERSON_CATEGORY_INDEX = 1;
 
 export const createValidatedPersonMask = (labels, width, height, personLabel) => {
   if (!width || !height || labels.length !== width * height
@@ -428,12 +418,11 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
     const width = categoryMask.width;
     const height = categoryMask.height;
     if (!width || !height) return false;
-    const personLabel = resolvePersonCategoryIndex(segmenterRef.current?.getLabels());
     const validatedMask = createValidatedPersonMask(
       categoryMask.getAsUint8Array(),
       width,
       height,
-      personLabel,
+      SELFIE_PERSON_CATEGORY_INDEX,
     );
     if (!validatedMask) return false;
     if (!maskCanvasRef.current || maskCanvasRef.current.width !== width || maskCanvasRef.current.height !== height) {
