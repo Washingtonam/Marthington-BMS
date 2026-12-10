@@ -1059,7 +1059,7 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
                       setTeleprompterWidth(Math.round((bounds.width / container.width) * 100));
                       setTeleprompterHeight(Math.round((bounds.height / container.height) * 100));
                     }}
-                    className="absolute top-[4%] overflow-auto rounded-xl px-4 py-3 text-white shadow-xl sm:px-6 sm:py-4"
+                    className="absolute top-[4%] overflow-hidden rounded-xl px-4 py-3 text-white shadow-xl sm:px-6 sm:py-4"
                     style={{
                       left: "50%",
                       transform: "translateX(-50%)",
@@ -1078,7 +1078,7 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
                   >
                     <div
                       ref={teleprompterScrollRef}
-                      className="h-full overflow-hidden whitespace-pre-wrap text-center font-semibold leading-relaxed"
+                      className="h-full overflow-y-auto whitespace-pre-wrap text-center font-semibold leading-relaxed"
                     >
                       {teleprompterScript}
                     </div>

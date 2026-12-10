@@ -316,6 +316,7 @@ describe("Webinar browser studio", () => {
       fireEvent.click(screen.getByRole("tab", { name: "Script" }));
       const overlay = await screen.findByRole("region", { name: "Teleprompter overlay" });
       expect(document.querySelector("canvas").contains(overlay)).toBe(false);
+      expect(overlay.firstElementChild.className).toContain("overflow-y-auto");
       expect(screen.getByRole("button", { name: "Start teleprompter" }).disabled).toBe(false);
       expect(screen.getByRole("button", { name: "Reset teleprompter" }).disabled).toBe(false);
 
