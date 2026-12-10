@@ -2,7 +2,7 @@
 
 import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import WebinarStudio, {
   clampPipGeometry,
   clampSplitRatio,
@@ -315,10 +315,13 @@ describe("Webinar browser studio", () => {
       await waitFor(() => expect(screen.queryByText(/Preparing background segmentation/)).toBeNull());
       fireEvent.click(screen.getByRole("tab", { name: "Script" }));
       const overlay = await screen.findByRole("region", { name: "Teleprompter overlay" });
+      const overlayControls = within(overlay);
       expect(document.querySelector("canvas").contains(overlay)).toBe(false);
-      expect(overlay.firstElementChild.className).toContain("overflow-y-auto");
-      expect(screen.getByRole("button", { name: "Start teleprompter" }).disabled).toBe(false);
-      expect(screen.getByRole("button", { name: "Reset teleprompter" }).disabled).toBe(false);
+      expect(overlay.lastElementChild.className).toContain("overflow-y-auto");
+      expect(overlayControls.getByRole("button", { name: "Start teleprompter" })).toBeTruthy();
+      expect(overlayControls.getByRole("button", { name: "Reset teleprompter" })).toBeTruthy();
+      fireEvent.click(overlayControls.getByRole("button", { name: "Increase teleprompter speed" }));
+      expect(screen.getByLabelText("Teleprompter speed").value).toBe("41");
 
       fireEvent.change(screen.getByLabelText("Teleprompter speed"), { target: { value: "72" } });
       fireEvent.change(screen.getByLabelText("Teleprompter font size"), { target: { value: "38" } });
@@ -330,10 +333,10 @@ describe("Webinar browser studio", () => {
       expect(overlay.style.width).toBe("82%");
       expect(overlay.style.height).toBe("45%");
 
-      fireEvent.click(screen.getByRole("button", { name: "Start teleprompter" }));
-      expect(screen.getByRole("button", { name: "Pause teleprompter" })).toBeTruthy();
-      fireEvent.click(screen.getByRole("button", { name: "Pause teleprompter" }));
-      expect(screen.getByRole("button", { name: "Start teleprompter" })).toBeTruthy();
+      fireEvent.click(overlayControls.getByRole("button", { name: "Start teleprompter" }));
+      expect(overlayControls.getByRole("button", { name: "Pause teleprompter" })).toBeTruthy();
+      fireEvent.click(overlayControls.getByRole("button", { name: "Pause teleprompter" }));
+      expect(overlayControls.getByRole("button", { name: "Start teleprompter" })).toBeTruthy();
       fireEvent.click(screen.getByRole("tab", { name: "Slides" }));
       expect(screen.getByText(/Upload a \.pptx file to preview and control its slides here/)).toBeTruthy();
     } finally {

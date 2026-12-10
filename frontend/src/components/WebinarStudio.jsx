@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { FiCamera, FiChevronLeft, FiChevronRight, FiDownload, FiMonitor, FiPause, FiPlay, FiSquare, FiUpload, FiX } from "react-icons/fi";
+import { FiCamera, FiChevronLeft, FiChevronRight, FiDownload, FiMinus, FiMonitor, FiPause, FiPlay, FiPlus, FiSquare, FiUpload, FiX } from "react-icons/fi";
 import { uploadWebinarVideo } from "../api/webinars.js";
 
 const MODEL_URL = "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/1/selfie_segmenter.tflite";
@@ -1017,6 +1017,24 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
     }
   };
 
+  const toggleTeleprompter = () => {
+    if (!teleprompterPlaying && teleprompterScrollRef.current
+      && teleprompterScrollRef.current.scrollTop + teleprompterScrollRef.current.clientHeight
+        >= teleprompterScrollRef.current.scrollHeight) {
+      teleprompterScrollRef.current.scrollTop = 0;
+    }
+    setTeleprompterPlaying((playing) => !playing);
+  };
+
+  const resetTeleprompter = () => {
+    if (teleprompterScrollRef.current) teleprompterScrollRef.current.scrollTop = 0;
+    setTeleprompterPlaying(false);
+  };
+
+  const adjustTeleprompterSpeed = (change) => {
+    setTeleprompterSpeed((speed) => Math.min(120, Math.max(10, speed + change)));
+  };
+
   const supported = compatibility.recorder && compatibility.secure
     && (compatibility.screen || Boolean(pptSlideCanvasRef.current));
   const isRecording = recordingState === "recording";
@@ -1059,7 +1077,7 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
                       setTeleprompterWidth(Math.round((bounds.width / container.width) * 100));
                       setTeleprompterHeight(Math.round((bounds.height / container.height) * 100));
                     }}
-                    className="absolute top-[4%] overflow-hidden rounded-xl px-4 py-3 text-white shadow-xl sm:px-6 sm:py-4"
+                    className="absolute top-[4%] flex flex-col overflow-hidden rounded-xl px-3 py-2 text-white shadow-xl sm:px-4 sm:py-3"
                     style={{
                       left: "50%",
                       transform: "translateX(-50%)",
@@ -1076,9 +1094,48 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
                     role="region"
                     aria-label="Teleprompter overlay"
                   >
+                    <div className="mb-2 flex shrink-0 items-center justify-between gap-2 text-xs">
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={!capturing || !teleprompterScript.trim()}
+                          onClick={toggleTeleprompter}
+                          className="inline-flex items-center gap-1 rounded bg-emerald-700 px-2 py-1 font-bold text-white disabled:opacity-50"
+                          aria-label={teleprompterPlaying ? "Pause teleprompter" : "Start teleprompter"}
+                        >
+                          {teleprompterPlaying ? <><FiPause />Pause</> : <><FiPlay />Start</>}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!teleprompterScript.trim()}
+                          onClick={resetTeleprompter}
+                          className="inline-flex items-center gap-1 rounded bg-white/15 px-2 py-1 font-semibold text-white disabled:opacity-50"
+                          aria-label="Reset teleprompter"
+                        >
+                          <FiSquare />Reset
+                        </button>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={teleprompterSpeed <= 10}
+                          onClick={() => adjustTeleprompterSpeed(-5)}
+                          className="rounded bg-white/15 p-1 disabled:opacity-50"
+                          aria-label="Decrease teleprompter speed"
+                        ><FiMinus /></button>
+                        <span className="min-w-12 text-center" aria-live="polite">{teleprompterSpeed}px/s</span>
+                        <button
+                          type="button"
+                          disabled={teleprompterSpeed >= 120}
+                          onClick={() => adjustTeleprompterSpeed(5)}
+                          className="rounded bg-white/15 p-1 disabled:opacity-50"
+                          aria-label="Increase teleprompter speed"
+                        ><FiPlus /></button>
+                      </div>
+                    </div>
                     <div
                       ref={teleprompterScrollRef}
-                      className="h-full overflow-y-auto whitespace-pre-wrap text-center font-semibold leading-relaxed"
+                      className="min-h-0 flex-1 overflow-y-auto whitespace-pre-wrap text-center font-semibold leading-relaxed"
                     >
                       {teleprompterScript}
                     </div>
@@ -1169,14 +1226,7 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
                 <button
                   type="button"
                   disabled={!capturing || !teleprompterScript.trim()}
-                  onClick={() => {
-                    if (!teleprompterPlaying && teleprompterScrollRef.current
-                      && teleprompterScrollRef.current.scrollTop + teleprompterScrollRef.current.clientHeight
-                        >= teleprompterScrollRef.current.scrollHeight) {
-                      teleprompterScrollRef.current.scrollTop = 0;
-                    }
-                    setTeleprompterPlaying((playing) => !playing);
-                  }}
+                  onClick={toggleTeleprompter}
                   className="inline-flex items-center gap-2 rounded-lg bg-emerald-700 px-3 py-2 text-sm font-bold text-white disabled:opacity-50"
                   aria-label={teleprompterPlaying ? "Pause teleprompter" : "Start teleprompter"}
                 >
@@ -1185,10 +1235,7 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
                 <button
                   type="button"
                   disabled={!teleprompterScript.trim()}
-                  onClick={() => {
-                    if (teleprompterScrollRef.current) teleprompterScrollRef.current.scrollTop = 0;
-                    setTeleprompterPlaying(false);
-                  }}
+                  onClick={resetTeleprompter}
                   className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 disabled:opacity-50"
                   aria-label="Reset teleprompter"
                 >Reset</button>
