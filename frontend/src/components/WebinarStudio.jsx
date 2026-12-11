@@ -1228,7 +1228,8 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
 
           <div
             hidden={!activeStudioTab}
-            className="absolute inset-0 z-30 flex items-center justify-center bg-slate-950/70 p-3 sm:p-6"
+            style={{ display: activeStudioTab ? "flex" : "none" }}
+            className="absolute inset-0 z-30 items-center justify-center bg-slate-950/70 p-3 sm:p-6"
             onClick={(event) => {
               if (event.target === event.currentTarget) setActiveStudioTab(null);
             }}
@@ -1525,7 +1526,7 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
             </section>
             </div>
           </section>
-          </div>
+            </div>
         </div>
         {(error || studioNotice) && <div className="space-y-2 px-5 pb-5">{error && <p role="alert" className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-800">{error}</p>}{studioNotice && <p role="status" className="rounded-lg bg-slate-100 px-3 py-2 text-sm text-slate-700">{studioNotice}</p>}</div>}
       </section>

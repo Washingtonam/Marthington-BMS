@@ -376,12 +376,15 @@ describe("Webinar browser studio", () => {
 
   it("closes settings with Escape and backdrop clicks", () => {
     render(<WebinarStudio onClose={vi.fn()} onVideoReady={vi.fn()} />);
+    expect(screen.queryByRole("dialog")).toBeNull();
+
     fireEvent.click(screen.getByRole("tab", { name: "Script" }));
     expect(screen.getByRole("dialog", { name: "Script" })).toBeTruthy();
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.queryByRole("dialog")).toBeNull();
 
     fireEvent.click(screen.getByRole("tab", { name: "Setup" }));
+    expect(screen.getByRole("heading", { name: "Capture & permissions" })).toBeTruthy();
     fireEvent.click(screen.getByRole("dialog").parentElement);
     expect(screen.queryByRole("dialog")).toBeNull();
   });
