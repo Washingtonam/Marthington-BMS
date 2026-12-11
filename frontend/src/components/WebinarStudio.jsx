@@ -223,6 +223,7 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
   const pptxPreviewerRef = useRef(null);
   const pptSlideCanvasRef = useRef(null);
   const pptGenerationRef = useRef(0);
+  const slideNavigationRef = useRef(false);
   const segmentationFailedRef = useRef(false);
   const segmenterLoadRef = useRef(null);
   const captureGenerationRef = useRef(0);
@@ -261,6 +262,7 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
   const [powerPointSlideCount, setPowerPointSlideCount] = useState(0);
   const [powerPointCurrentSlide, setPowerPointCurrentSlide] = useState(0);
   const [powerPointLoading, setPowerPointLoading] = useState(false);
+  const [powerPointNavigating, setPowerPointNavigating] = useState(false);
   const [powerPointError, setPowerPointError] = useState("");
   const [autoAdvance, setAutoAdvance] = useState(false);
   const [slideDuration, setSlideDuration] = useState(30);
@@ -355,17 +357,18 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
       const target = event.target;
       if (target instanceof Element
         && target.closest("input, textarea, select, [contenteditable='true'], [role='dialog'], canvas")) return;
-      if (!powerPointSlideCount || powerPointLoading) return;
+      if (!powerPointSlideCount || powerPointLoading || powerPointNavigating) return;
       event.preventDefault();
       movePowerPointSlide(event.key === "ArrowLeft" ? -1 : 1);
     };
     document.addEventListener("keydown", handleStudioKeyDown);
     return () => document.removeEventListener("keydown", handleStudioKeyDown);
-  }, [powerPointSlideCount, powerPointCurrentSlide, powerPointLoading, slideDuration]);
+  }, [powerPointSlideCount, powerPointCurrentSlide, powerPointLoading, powerPointNavigating, slideDuration]);
 
   useEffect(() => {
     if (!autoAdvance || recordingState !== "recording") return undefined;
     const timer = window.setInterval(() => {
+      if (slideNavigationRef.current) return;
       if (slideSecondsRemaining > 1) {
         setSlideSecondsRemaining(slideSecondsRemaining - 1);
       } else if (powerPointCurrentSlide >= powerPointSlideCount - 1) {
@@ -775,57 +778,71 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
   };
 
   const startRecording = () => {
-    const canvasStream = canvasRef.current.captureStream(30);
-    const audioTracks = mixedStreamRef.current?.getAudioTracks() || [];
-    const recordingStream = new MediaStream([...canvasStream.getVideoTracks(), ...audioTracks]);
+    let canvasStream;
+    let recordingStream;
     let recorder;
     try {
+      if (!canvasRef.current?.captureStream) {
+        throw new Error("Canvas recording is not supported by this browser.");
+      }
+      canvasStream = canvasRef.current.captureStream(30);
+      const audioTracks = mixedStreamRef.current?.getAudioTracks() || [];
+      recordingStream = new MediaStream([...canvasStream.getVideoTracks(), ...audioTracks]);
       recorder = mimeType
         ? new MediaRecorder(recordingStream, { mimeType })
         : new MediaRecorder(recordingStream);
+      recorderRef.current = recorder;
+      chunksRef.current = [];
+      setRecordingSeconds(0);
+      recorder.addEventListener("dataavailable", (event) => {
+        if (event.data?.size) chunksRef.current.push(event.data);
+      });
+      recorder.addEventListener("error", (event) => setError(event.error?.message || "The recording stopped unexpectedly."));
+      recorder.addEventListener("stop", () => {
+        const blob = new Blob(chunksRef.current, { type: recorder.mimeType || "video/webm" });
+        if (blob.size) setRecordedBlob(blob);
+        else setError("The recording was empty. Try recording again.");
+        recordingStream.getTracks().forEach((track) => track.stop());
+        recorderRef.current = null;
+        cleanupCapture();
+        setRecordingState(blob.size ? "preview" : "idle");
+      });
+      recorder.start(1000);
+      setRecordingState("recording");
+      setError("");
     } catch (recorderError) {
-      recordingStream.getTracks().forEach((track) => track.stop());
-      setError(recorderError.message || "MediaRecorder could not create a recording.");
-      return;
-    }
-    recorderRef.current = recorder;
-    chunksRef.current = [];
-    setRecordingSeconds(0);
-    recorder.addEventListener("dataavailable", (event) => {
-      if (event.data?.size) chunksRef.current.push(event.data);
-    });
-    recorder.addEventListener("error", (event) => setError(event.error?.message || "The recording stopped unexpectedly."));
-    recorder.addEventListener("stop", () => {
-      const blob = new Blob(chunksRef.current, { type: recorder.mimeType || "video/webm" });
-      if (blob.size) setRecordedBlob(blob);
-      else setError("The recording was empty. Try recording again.");
-      recordingStream.getTracks().forEach((track) => track.stop());
+      (recordingStream || canvasStream)?.getTracks().forEach((track) => track.stop());
       recorderRef.current = null;
       cleanupCapture();
-      setRecordingState(blob.size ? "preview" : "idle");
-    });
-    recorder.start(1000);
-    setRecordingState("recording");
-    setError("");
+      setRecordingState("idle");
+      setError(recorderError.message || "MediaRecorder could not start a recording.");
+    }
   };
 
   const toggleRecording = () => {
     const recorder = recorderRef.current;
     if (!recorder) return;
-    if (recorder.state === "recording") {
-      recorder.pause();
-      setRecordingState("paused");
-    } else if (recorder.state === "paused") {
-      recorder.resume();
-      setRecordingState("recording");
+    try {
+      if (recorder.state === "recording") {
+        recorder.pause();
+        setRecordingState("paused");
+      } else if (recorder.state === "paused") {
+        recorder.resume();
+        setRecordingState("recording");
+      }
+    } catch (recorderError) {
+      setError(recorderError.message || "The recording control could not be applied.");
     }
   };
 
   const showPowerPointSlide = async (slideIndex) => {
     const previewer = pptxPreviewerRef.current;
     const generation = pptGenerationRef.current;
-    if (!previewer || slideIndex < 0 || slideIndex >= previewer.slideCount) return;
+    if (!previewer || slideNavigationRef.current || slideIndex < 0 || slideIndex >= previewer.slideCount) return false;
 
+    const previousSlide = powerPointCurrentSlide;
+    slideNavigationRef.current = true;
+    setPowerPointNavigating(true);
     try {
       previewer.renderSingleSlide(slideIndex);
       await new Promise((resolve) => window.requestAnimationFrame(() => window.requestAnimationFrame(resolve)));
@@ -842,8 +859,21 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
       setPowerPointError("");
       return true;
     } catch (renderError) {
-      setPowerPointError(renderError.message || "Could not render this PowerPoint slide.");
+      if (generation === pptGenerationRef.current) {
+        let restoreError = "";
+        if (previousSlide >= 0 && previousSlide < previewer.slideCount) {
+          try {
+            previewer.renderSingleSlide(previousSlide);
+          } catch (error) {
+            restoreError = ` The previous slide preview could not be restored: ${error.message || "unknown rendering error"}`;
+          }
+        }
+        setPowerPointError(`${renderError.message || "Could not render this PowerPoint slide."}${restoreError}`);
+      }
       return false;
+    } finally {
+      slideNavigationRef.current = false;
+      setPowerPointNavigating(false);
     }
   };
 
@@ -860,6 +890,8 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
 
     const generation = pptGenerationRef.current + 1;
     pptGenerationRef.current = generation;
+    slideNavigationRef.current = false;
+    setPowerPointNavigating(false);
     setPowerPointLoading(true);
     setPowerPointError("");
     setAutoAdvance(false);
@@ -900,6 +932,7 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
   };
 
   const movePowerPointSlide = (direction) => {
+    if (slideNavigationRef.current) return;
     const nextSlide = powerPointCurrentSlide + direction;
     if (nextSlide < 0 || nextSlide >= powerPointSlideCount) return;
     setSlideSecondsRemaining(slideDuration);
@@ -1064,6 +1097,7 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
     && (compatibility.screen || Boolean(pptSlideCanvasRef.current));
   const isRecording = recordingState === "recording";
   const isPaused = recordingState === "paused";
+  const slideControlsDisabled = powerPointLoading || powerPointNavigating;
   const currentPipGeometry = clampPipGeometry(pipGeometry, getCanvasAspect(), pipShape);
 
   return (
@@ -1164,17 +1198,17 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
                             <button
                               type="button"
                               aria-label="Previous slide"
-                              disabled={powerPointCurrentSlide === 0 || powerPointLoading}
+                              disabled={powerPointCurrentSlide === 0 || slideControlsDisabled}
                               onClick={() => movePowerPointSlide(-1)}
                               className="rounded bg-white/15 p-1 disabled:opacity-40"
                             ><FiChevronLeft /></button>
                             <span role="status" aria-live="polite" className="min-w-[5.5rem] text-center font-semibold">
-                              Slide {powerPointCurrentSlide + 1} / {powerPointSlideCount}
+                              {powerPointNavigating ? "Rendering…" : `Slide ${powerPointCurrentSlide + 1} / ${powerPointSlideCount}`}
                             </span>
                             <button
                               type="button"
                               aria-label="Next slide"
-                              disabled={powerPointCurrentSlide >= powerPointSlideCount - 1 || powerPointLoading}
+                              disabled={powerPointCurrentSlide >= powerPointSlideCount - 1 || slideControlsDisabled}
                               onClick={() => movePowerPointSlide(1)}
                               className="rounded bg-white/15 p-1 disabled:opacity-40"
                             ><FiChevronRight /></button>
@@ -1222,6 +1256,34 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
               {recordedBlob && <button type="button" onClick={() => { setRecordedBlob(null); setRecordingState("idle"); setRecordingSeconds(0); setError(""); }} className="rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-semibold text-slate-700">Discard and record again</button>}
               {(isRecording || isPaused) && <span role="status" className={`inline-flex items-center gap-2 rounded-xl px-3 py-2.5 font-mono text-sm font-bold ${isRecording ? "bg-rose-50 text-rose-700" : "bg-amber-50 text-amber-800"}`}><span className="h-2 w-2 rounded-full bg-current" />{isPaused ? "PAUSED" : "REC"} {formatRecordingTime(recordingSeconds)}</span>}
             </div>
+            {powerPointSlideCount > 0 && !recordedBlob && (
+              <div
+                role="region"
+                aria-label="Stage slide controls"
+                className="flex shrink-0 flex-wrap items-center justify-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 p-2"
+              >
+                <button
+                  type="button"
+                  aria-label="Previous slide"
+                  disabled={powerPointCurrentSlide === 0 || slideControlsDisabled}
+                  onClick={() => movePowerPointSlide(-1)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-white px-3 py-2 text-sm font-bold disabled:opacity-40"
+                ><FiChevronLeft />Previous</button>
+                <span role="status" aria-live="polite" className="min-w-28 text-center text-sm font-semibold text-emerald-950">
+                  {powerPointNavigating
+                    ? "Rendering slide…"
+                    : `Slide ${powerPointCurrentSlide + 1} of ${powerPointSlideCount}`}
+                </span>
+                <button
+                  type="button"
+                  aria-label="Next slide"
+                  disabled={powerPointCurrentSlide >= powerPointSlideCount - 1 || slideControlsDisabled}
+                  onClick={() => movePowerPointSlide(1)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-white px-3 py-2 text-sm font-bold disabled:opacity-40"
+                >Next<FiChevronRight /></button>
+                {powerPointError && <p role="alert" className="w-full text-center text-xs text-rose-800">{powerPointError}</p>}
+              </div>
+            )}
             {uploading && <progress className="h-2 w-full" value={uploadProgress} max="100" />}
             {recordedBlob && <p className="text-xs text-slate-500">Preview ready · {(recordedBlob.size / (1024 * 1024)).toFixed(1)} MB · {mimeType || recordedBlob.type || "browser format"}. Download a copy to edit offline; upload the finished MP4 or WebM from the webinar video picker.</p>}
           </div>
@@ -1356,7 +1418,7 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
                   aria-label="Upload PowerPoint"
                   type="file"
                   accept=".pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation"
-                  disabled={capturing || powerPointLoading}
+                  disabled={capturing || slideControlsDisabled}
                   onChange={(event) => loadPowerPoint(event.target.files?.[0])}
                   className="mt-2 block w-full rounded-lg border border-slate-300 px-2 py-2 text-xs font-normal"
                 />
@@ -1381,9 +1443,9 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
               {powerPointSlideCount > 0 && (
                 <div className="mt-3 space-y-3">
                   <div className="flex items-center justify-between gap-2">
-                    <button type="button" aria-label="Previous slide" disabled={powerPointCurrentSlide === 0 || powerPointLoading} onClick={() => movePowerPointSlide(-1)} className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-2 text-sm font-bold disabled:opacity-40"><FiChevronLeft />Previous</button>
+                    <button type="button" aria-label="Previous slide" disabled={powerPointCurrentSlide === 0 || slideControlsDisabled} onClick={() => movePowerPointSlide(-1)} className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-2 text-sm font-bold disabled:opacity-40"><FiChevronLeft />Previous</button>
                     <span role="status" aria-live="polite" className="text-xs font-semibold text-slate-600">Slide {powerPointCurrentSlide + 1} of {powerPointSlideCount}</span>
-                    <button type="button" aria-label="Next slide" disabled={powerPointCurrentSlide >= powerPointSlideCount - 1 || powerPointLoading} onClick={() => movePowerPointSlide(1)} className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-2 text-sm font-bold disabled:opacity-40">Next<FiChevronRight /></button>
+                    <button type="button" aria-label="Next slide" disabled={powerPointCurrentSlide >= powerPointSlideCount - 1 || slideControlsDisabled} onClick={() => movePowerPointSlide(1)} className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-2 text-sm font-bold disabled:opacity-40">Next<FiChevronRight /></button>
                   </div>
                   <label className="block text-xs font-semibold text-slate-600">
                     Seconds per slide
@@ -1403,7 +1465,7 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
                   </label>
                   <button
                     type="button"
-                    disabled={!isRecording || powerPointSlideCount < 2 || (!autoAdvance && powerPointCurrentSlide === powerPointSlideCount - 1)}
+                    disabled={!isRecording || slideControlsDisabled || powerPointSlideCount < 2 || (!autoAdvance && powerPointCurrentSlide === powerPointSlideCount - 1)}
                     onClick={() => {
                       setSlideSecondsRemaining(slideDuration);
                       setAutoAdvance((active) => !active);

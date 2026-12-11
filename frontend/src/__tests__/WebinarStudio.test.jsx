@@ -168,6 +168,8 @@ describe("Webinar browser studio", () => {
   });
 
   it("loads a PPTX preview, navigates slides, and enables recording without screen sharing", async () => {
+    powerPointApi.init.mockReset();
+    powerPointApi.render.mockReset();
     let previewer;
     powerPointApi.init.mockImplementation((container) => {
       previewer = {
@@ -221,7 +223,9 @@ describe("Webinar browser studio", () => {
     });
     Object.defineProperty(HTMLCanvasElement.prototype, "captureStream", {
       configurable: true,
-      value: () => ({ getVideoTracks: () => [{ kind: "video", stop: vi.fn() }] }),
+      value: vi.fn()
+        .mockImplementationOnce(() => { throw new Error("Canvas capture failed."); })
+        .mockImplementation(() => ({ getVideoTracks: () => [{ kind: "video", stop: vi.fn() }] })),
     });
 
     render(<WebinarStudio onClose={vi.fn()} onVideoReady={vi.fn()} />);
@@ -234,21 +238,45 @@ describe("Webinar browser studio", () => {
       target: { files: [presentation] },
     });
 
-    expect(await screen.findByText("Slide 1 of 4")).toBeTruthy();
+    expect(await within(screen.getByRole("dialog")).findByText("Slide 1 of 4")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Prepare recording" }).disabled).toBe(false);
-    fireEvent.click(screen.getByRole("button", { name: "Next slide" }));
 
-    expect(await screen.findByText("Slide 2 of 4")).toBeTruthy();
+    fireEvent.keyDown(document, { key: "Escape" });
+    const stageControls = within(screen.getByRole("region", { name: "Stage slide controls" }));
+    let rejectSlideRender;
+    powerPointApi.render.mockImplementationOnce(() => new Promise((_resolve, reject) => {
+      rejectSlideRender = reject;
+    }));
+    fireEvent.click(stageControls.getByRole("button", { name: "Next slide" }));
+    await waitFor(() => expect(powerPointApi.render).toHaveBeenCalledTimes(2));
+    expect(stageControls.getByRole("button", { name: "Next slide" }).disabled).toBe(true);
+    await act(async () => { rejectSlideRender(new Error("Slide rendering failed.")); });
+    expect(stageControls.getByText("Slide 1 of 4")).toBeTruthy();
+    expect(previewer.renderSingleSlide).toHaveBeenLastCalledWith(0);
+    fireEvent.click(screen.getByRole("tab", { name: "Slides" }));
+    expect((await within(screen.getByRole("dialog")).findByRole("alert")).textContent)
+      .toMatch(/Slide rendering failed/);
+    fireEvent.keyDown(document, { key: "Escape" });
+
+    fireEvent.click(stageControls.getByRole("button", { name: "Next slide" }));
+    expect(await stageControls.findByText("Slide 2 of 4")).toBeTruthy();
+    fireEvent.click(stageControls.getByRole("button", { name: "Previous slide" }));
+    expect(await stageControls.findByText("Slide 1 of 4")).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: "Slides" }));
+
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Next slide" }));
+
+    expect(await within(screen.getByRole("dialog")).findByText("Slide 2 of 4")).toBeTruthy();
     expect(previewer.renderSingleSlide).toHaveBeenLastCalledWith(1);
-    expect(screen.getByRole("button", { name: "Previous slide" }).disabled).toBe(false);
+    expect(within(screen.getByRole("dialog")).getByRole("button", { name: "Previous slide" }).disabled).toBe(false);
     fireEvent.keyDown(document.body, { key: "ArrowRight" });
-    expect(screen.getByText("Slide 2 of 4")).toBeTruthy();
+    expect(within(screen.getByRole("dialog")).getByText("Slide 2 of 4")).toBeTruthy();
     fireEvent.keyDown(document, { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     fireEvent.keyDown(document.body, { key: "ArrowRight" });
     await waitFor(() => expect(previewer.renderSingleSlide).toHaveBeenLastCalledWith(2));
     fireEvent.click(screen.getByRole("tab", { name: "Slides" }));
-    expect(await screen.findByText("Slide 3 of 4")).toBeTruthy();
+    expect(await within(screen.getByRole("dialog")).findByText("Slide 3 of 4")).toBeTruthy();
     fireEvent.keyDown(document, { key: "Escape" });
     fireEvent.keyDown(document.body, { key: "ArrowLeft" });
     await waitFor(() => expect(previewer.renderSingleSlide).toHaveBeenLastCalledWith(1));
@@ -256,6 +284,9 @@ describe("Webinar browser studio", () => {
     fireEvent.click(screen.getByLabelText("Include webcam in composition"));
     fireEvent.click(screen.getByLabelText("Include microphone"));
     fireEvent.click(screen.getByRole("tab", { name: "Slides" }));
+    fireEvent.click(screen.getByRole("button", { name: "Prepare recording" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Start recording" }));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/Canvas capture failed/);
     fireEvent.click(screen.getByRole("button", { name: "Prepare recording" }));
     fireEvent.click(await screen.findByRole("button", { name: "Start recording" }));
     fireEvent.change(screen.getByLabelText("Seconds per slide"), { target: { value: "5" } });
@@ -271,10 +302,10 @@ describe("Webinar browser studio", () => {
     for (let second = 0; second < 4; second += 1) {
       await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
     }
-    expect(screen.getByText("Slide 3 of 4")).toBeTruthy();
+    expect(within(screen.getByRole("dialog")).getByText("Slide 3 of 4")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Stop" }));
     await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
-    expect(screen.getByText("Slide 3 of 4")).toBeTruthy();
+    expect(within(screen.getByRole("dialog")).getByText("Slide 3 of 4")).toBeTruthy();
     if (streamDescriptor) {
       Object.defineProperty(window, "MediaStream", streamDescriptor);
     } else {
