@@ -87,6 +87,61 @@ export const getPersonCategoryIndex = (labels = []) => {
   return personIndex >= 0 ? personIndex : SELFIE_PERSON_CATEGORY_INDEX;
 };
 
+const getXmlItems = (parent, key) => {
+  const items = parent?.[key];
+  if (!items) return [];
+  return Array.isArray(items) ? items : [items];
+};
+
+const getLatinTypeface = (properties) => properties?.["a:latin"]?.attrs?.typeface;
+
+const normalizeTextBodyStyles = (textBody) => {
+  if (!textBody?.paragraphs) return;
+  const sourceParagraphs = getXmlItems(textBody.source, "a:p");
+
+  textBody.paragraphs.forEach((paragraph, paragraphIndex) => {
+    const sourceParagraph = sourceParagraphs[paragraphIndex];
+    const sourceProperties = sourceParagraph?.["a:pPr"]?.["a:defRPr"];
+    const defaultProperties = {
+      ...paragraph.props?.defRPr,
+      ...(getLatinTypeface(sourceProperties)
+        ? { typeface: getLatinTypeface(sourceProperties) }
+        : {}),
+    };
+    paragraph.inheritRProps = { ...paragraph.inheritRProps, ...defaultProperties };
+
+    const sourceRuns = getXmlItems(sourceParagraph, "a:r");
+    let runIndex = 0;
+    paragraph.rows?.forEach((row) => {
+      if (row.isBr) return;
+      const sourceRun = sourceRuns[runIndex];
+      runIndex += 1;
+      const typeface = getLatinTypeface(sourceRun?.["a:rPr"]);
+      row.props = {
+        ...defaultProperties,
+        ...row.props,
+        ...(typeface ? { typeface } : {}),
+      };
+    });
+  });
+};
+
+export const normalizePowerPointTextStyles = (presentation) => {
+  const visited = new Set();
+  const normalizeNodes = (nodes) => {
+    nodes?.forEach((node) => {
+      if (!node || visited.has(node)) return;
+      visited.add(node);
+      normalizeTextBodyStyles(node.textBody);
+      normalizeNodes(node.nodes);
+    });
+  };
+
+  presentation?.slideMaster?.forEach((master) => normalizeNodes(master.nodes));
+  presentation?.slideLayouts?.forEach((layout) => normalizeNodes(layout.nodes));
+  presentation?.slides?.forEach((slide) => normalizeNodes(slide.nodes));
+};
+
 export const createValidatedPersonMask = (labels, width, height, personLabel) => {
   if (!width || !height || labels.length !== width * height
     || !Number.isInteger(personLabel) || personLabel < 0) return null;
@@ -918,6 +973,7 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
       if (generation !== pptGenerationRef.current) return;
       if (!previewer.slideCount) throw new Error("This PowerPoint file does not contain any slides.");
 
+      normalizePowerPointTextStyles(previewer.pptx);
       setPowerPointSlideCount(previewer.slideCount);
       setSlideSecondsRemaining(slideDuration);
       if (!await showPowerPointSlide(0)) throw new Error("The first PowerPoint slide could not be rendered.");

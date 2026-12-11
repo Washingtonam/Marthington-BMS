@@ -13,6 +13,7 @@ import WebinarStudio, {
   getPipRect,
   getSupportedRecordingMimeTypes,
   movePipGeometry,
+  normalizePowerPointTextStyles,
   resizePipGeometry,
 } from "../components/WebinarStudio.jsx";
 
@@ -120,6 +121,54 @@ describe("Webinar browser studio", () => {
     expect(clampSplitRatio(0.1)).toBe(0.25);
     expect(clampSplitRatio(0.9)).toBe(0.75);
     expect(clampSplitRatio(0.6)).toBe(0.6);
+  });
+
+  it("preserves paragraph default formatting and Latin typefaces in PowerPoint text", () => {
+    const textBody = {
+      source: {
+        "a:p": {
+          "a:pPr": {
+            "a:defRPr": {
+              attrs: { b: "1", sz: "2400" },
+              "a:latin": { attrs: { typeface: "Aptos Display" } },
+            },
+          },
+          "a:r": [
+            { "a:rPr": {}, "a:t": "Default styled title" },
+            {
+              "a:rPr": { "a:latin": { attrs: { typeface: "Aptos" } } },
+              "a:t": "Body font",
+            },
+          ],
+        },
+      },
+      paragraphs: [{
+        props: { defRPr: { bold: true, size: 24 } },
+        inheritRProps: { color: "#123456" },
+        rows: [
+          { text: "Default styled title", props: {} },
+          { text: "Body font", props: {} },
+        ],
+      }],
+    };
+    const presentation = {
+      slides: [{ nodes: [{ textBody }] }],
+      slideLayouts: [],
+      slideMaster: [],
+    };
+
+    normalizePowerPointTextStyles(presentation);
+
+    expect(textBody.paragraphs[0].rows[0].props).toMatchObject({
+      bold: true,
+      size: 24,
+      typeface: "Aptos Display",
+    });
+    expect(textBody.paragraphs[0].rows[1].props).toMatchObject({
+      bold: true,
+      typeface: "Aptos",
+    });
+    expect(textBody.paragraphs[0].inheritRProps.color).toBe("#123456");
   });
 
   it("downloads local MP4 and WebM copies with matching extensions and revokes their URLs", () => {
