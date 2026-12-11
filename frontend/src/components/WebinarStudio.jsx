@@ -263,6 +263,7 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
   const [powerPointCurrentSlide, setPowerPointCurrentSlide] = useState(0);
   const [powerPointLoading, setPowerPointLoading] = useState(false);
   const [powerPointNavigating, setPowerPointNavigating] = useState(false);
+  const [powerPointPreviewUrl, setPowerPointPreviewUrl] = useState("");
   const [powerPointError, setPowerPointError] = useState("");
   const [autoAdvance, setAutoAdvance] = useState(false);
   const [slideDuration, setSlideDuration] = useState(30);
@@ -855,6 +856,7 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
       if (generation !== pptGenerationRef.current) return false;
 
       pptSlideCanvasRef.current = slideCanvas;
+      setPowerPointPreviewUrl(slideCanvas.toDataURL("image/png"));
       setPowerPointCurrentSlide(slideIndex);
       setPowerPointError("");
       return true;
@@ -894,6 +896,7 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
     setPowerPointNavigating(false);
     setPowerPointLoading(true);
     setPowerPointError("");
+    setPowerPointPreviewUrl("");
     setAutoAdvance(false);
     setPowerPointSlideCount(0);
     setPowerPointCurrentSlide(0);
@@ -1289,6 +1292,12 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
           </div>
 
           <div
+            aria-hidden="true"
+            className="pointer-events-none fixed left-0 top-0 -z-10 h-[540px] w-[960px] overflow-hidden"
+          >
+            <div ref={pptxWrapperRef} className="pptx-preview-controls-hidden" />
+          </div>
+          <div
             hidden={!activeStudioTab}
             style={{ display: activeStudioTab ? "flex" : "none" }}
             className="absolute inset-0 z-30 items-center justify-center bg-slate-950/70 p-3 sm:p-6"
@@ -1426,8 +1435,7 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
               {powerPointLoading && <p role="status" className="mt-2 text-xs text-slate-500">Loading PowerPoint slides…</p>}
               {powerPointError && <p role="alert" className="mt-2 text-xs text-rose-700">{powerPointError}</p>}
               <div
-                ref={pptxWrapperRef}
-                className="pptx-preview-controls-hidden mt-3 max-h-[35vh] overflow-auto rounded-lg bg-slate-950"
+                className="pptx-preview-controls-hidden mt-3 max-h-[35vh] overflow-hidden rounded-lg bg-slate-950"
                 tabIndex={0}
                 aria-label="PowerPoint slide preview. Use left and right arrow keys to change slides."
                 onKeyDown={(event) => {
@@ -1439,7 +1447,15 @@ export default function WebinarStudio({ onClose, onVideoReady, standalone = fals
                     movePowerPointSlide(1);
                   }
                 }}
-              />
+              >
+                {powerPointPreviewUrl && (
+                  <img
+                    src={powerPointPreviewUrl}
+                    alt={`PowerPoint slide ${powerPointCurrentSlide + 1}`}
+                    className="mx-auto max-h-[35vh] max-w-full object-contain"
+                  />
+                )}
+              </div>
               {powerPointSlideCount > 0 && (
                 <div className="mt-3 space-y-3">
                   <div className="flex items-center justify-between gap-2">

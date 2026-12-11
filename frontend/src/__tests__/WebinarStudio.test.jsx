@@ -187,10 +187,12 @@ describe("Webinar browser studio", () => {
       };
       return previewer;
     });
-    powerPointApi.render.mockImplementation(async () => {
+    powerPointApi.render.mockImplementation(async (slide) => {
+      expect(slide.closest("[hidden]")).toBeNull();
       const canvas = document.createElement("canvas");
       canvas.width = 960;
       canvas.height = 540;
+      canvas.toDataURL = vi.fn(() => "data:image/png;base64,c2xpZGU=");
       return canvas;
     });
     vi.stubGlobal("MediaRecorder", class MediaRecorder {
@@ -239,6 +241,8 @@ describe("Webinar browser studio", () => {
     });
 
     expect(await within(screen.getByRole("dialog")).findByText("Slide 1 of 4")).toBeTruthy();
+    expect(within(screen.getByRole("dialog")).getByRole("img", { name: "PowerPoint slide 1" }).getAttribute("src"))
+      .toBe("data:image/png;base64,c2xpZGU=");
     expect(screen.getByRole("button", { name: "Prepare recording" }).disabled).toBe(false);
 
     fireEvent.keyDown(document, { key: "Escape" });
