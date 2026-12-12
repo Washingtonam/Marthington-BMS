@@ -36,7 +36,7 @@ describe("public webinar room", () => {
         presenterName: "Mr. Marso",
         presenterRole: "Founder",
         sessionLabel: "On-Demand Training",
-        videoUrl: "https://res.cloudinary.com/demo/video/upload/training.webm",
+        videoUrl: "https://res.cloudinary.com/demo/video/upload/training.mp4",
         coverImageUrl: "https://res.cloudinary.com/demo/image/upload/cover.webp",
         coverImageAlt: "Presenter welcoming webinar attendees",
         landingDescription: "Learn practical onboarding steps.",
@@ -89,7 +89,11 @@ describe("public webinar room", () => {
     fireEvent.click(screen.getByRole("button", { name: "Register and continue" }));
     fireEvent.click(await screen.findByRole("button", { name: "Start session" }));
 
-    expect(await screen.findByLabelText("Partner onboarding video")).toBeTruthy();
+    const video = await screen.findByLabelText("Partner onboarding video");
+    expect(video.getAttribute("src"))
+      .toBe("https://res.cloudinary.com/demo/video/upload/f_mp4,vc_auto/training.mp4");
+    fireEvent.error(video);
+    expect(await screen.findByRole("alert")).toBeTruthy();
     expect(screen.getByText("RECORDED SESSION")).toBeTruthy();
     expect(await screen.findByRole("heading", { name: "Starter package" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Premium package" })).toBeTruthy();

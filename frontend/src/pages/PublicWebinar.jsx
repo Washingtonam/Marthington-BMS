@@ -16,6 +16,12 @@ const formatClock = (seconds = 0) => {
   return `${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
 };
 
+const getWebinarPlaybackUrl = (videoUrl) => {
+  const uploadPath = "/video/upload/";
+  if (typeof videoUrl !== "string" || !videoUrl.includes(uploadPath)) return videoUrl;
+  return videoUrl.replace(uploadPath, `${uploadPath}f_mp4,vc_auto/`);
+};
+
 const safeReadSession = (key) => {
   try {
     const stored = JSON.parse(localStorage.getItem(key) || "null");
@@ -48,6 +54,7 @@ export default function PublicWebinar() {
   const [roomStarted, setRoomStarted] = useState(false);
   const [muted, setMuted] = useState(true);
   const [audioBlocked, setAudioBlocked] = useState(false);
+  const [videoError, setVideoError] = useState(false);
   const [coverImageFailed, setCoverImageFailed] = useState(false);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -287,6 +294,7 @@ export default function PublicWebinar() {
   }, [muted, roomStarted, webinar]);
 
   const handleVideoLoaded = () => {
+    setVideoError(false);
     const video = videoRef.current;
     if (!video || !attendee) return;
     const stored = safeReadSession(sessionKey);
@@ -512,12 +520,13 @@ export default function PublicWebinar() {
               <div className="relative overflow-hidden rounded-2xl border border-slate-800 bg-black shadow-xl">
                 <video
                   ref={videoRef}
-                  src={webinar.videoUrl}
+                  src={getWebinarPlaybackUrl(webinar.videoUrl)}
                   playsInline
                   preload="metadata"
                   controls={false}
                   muted={muted}
                   onLoadedMetadata={handleVideoLoaded}
+                  onError={() => setVideoError(true)}
                   onTimeUpdate={handleVideoTime}
                   onEnded={handleVideoEnded}
                   onSeeking={preventSeeking}
@@ -533,6 +542,7 @@ export default function PublicWebinar() {
                 </div>
                 <span className="absolute right-4 top-4 rounded-lg bg-black/70 px-2.5 py-1 font-mono text-xs text-white">{formatClock(currentTime)}</span>
               </div>
+              {videoError && <p role="alert" className="mt-3 rounded-xl bg-rose-50 px-4 py-3 text-sm text-rose-800">This replay could not be played. The browser-compatible video version could not be loaded; please refresh or contact the webinar host if the problem continues.</p>}
               {visibleOffers.map((offer) => {
                 const offerId = String(offer.offerId || "legacy");
                 return <div key={offerId} className="mt-4 rounded-2xl border border-emerald-200 bg-gradient-to-r from-emerald-50 to-white p-5 shadow-sm">
