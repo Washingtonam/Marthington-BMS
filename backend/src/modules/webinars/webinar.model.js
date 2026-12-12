@@ -9,6 +9,16 @@ const pinnedPromptSchema = new mongoose.Schema(
   { _id: false }
 );
 
+const landingSectionSchema = new mongoose.Schema(
+  {
+    heading: { type: String, default: "", trim: true, maxlength: 120 },
+    body: { type: String, default: "", trim: true, maxlength: 2000 },
+    imageUrl: { type: String, default: "", trim: true, maxlength: 2048 },
+    imageAlt: { type: String, default: "", trim: true, maxlength: 240 },
+  },
+  { _id: false }
+);
+
 const offerSchema = new mongoose.Schema(
   {
     offerId: { type: String, default: () => new mongoose.Types.ObjectId().toString(), trim: true },
@@ -44,6 +54,14 @@ const webinarSchema = new mongoose.Schema(
     videoDurationSec: { type: Number, min: 0, default: null },
     coverImageUrl: { type: String, default: "", trim: true, maxlength: 2048 },
     coverImageAlt: { type: String, default: "", trim: true, maxlength: 240 },
+    landingDescription: { type: String, default: "", trim: true, maxlength: 3000 },
+    landingSections: { type: [landingSectionSchema], default: [] },
+    countdownReminder: {
+      type: String,
+      default: "This is a recorded session. Please have a notebook and pen ready to capture key points for your own reference.",
+      trim: true,
+      maxlength: 1000,
+    },
     supportWhatsapp: { type: String, default: "", trim: true, maxlength: 24 },
     startMode: { type: String, enum: ["just_in_time", "immediate"], default: "just_in_time" },
     jitDelaySeconds: { type: Number, default: 60, min: 0, max: 86400 },

@@ -31,6 +31,13 @@ const blankOffer = () => ({
   destinationUrl: "",
 });
 
+const blankLandingSection = () => ({
+  heading: "",
+  body: "",
+  imageUrl: "",
+  imageAlt: "",
+});
+
 const blankWebinar = () => ({
   title: "",
   slug: "",
@@ -39,6 +46,9 @@ const blankWebinar = () => ({
   sessionLabel: "Scheduled Briefing",
   coverImageUrl: "",
   coverImageAlt: "",
+  landingDescription: "",
+  landingSections: [],
+  countdownReminder: "This is a recorded session. Please have a notebook and pen ready to capture key points for your own reference.",
   supportWhatsapp: "",
   startMode: "just_in_time",
   jitDelaySeconds: 60,
@@ -105,6 +115,8 @@ export default function AdminWebinars() {
   const [slugEdited, setSlugEdited] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [coverUploading, setCoverUploading] = useState(false);
+  const [landingImageUploading, setLandingImageUploading] = useState(false);
+  const [landingPreviewOpen, setLandingPreviewOpen] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [saving, setSaving] = useState(false);
   const [attendeeWebinar, setAttendeeWebinar] = useState(null);
@@ -210,6 +222,9 @@ export default function AdminWebinars() {
     setForm({
       ...blankWebinar(),
       ...webinar,
+      landingSections: (webinar.landingSections || []).map((section) => ({ ...section })),
+      countdownReminder: webinar.countdownReminder
+        || blankWebinar().countdownReminder,
       offers: (webinar.offers?.length
         ? webinar.offers
         : webinar.offer ? [{ ...webinar.offer, offerId: "legacy" }] : [])
@@ -277,6 +292,48 @@ export default function AdminWebinars() {
       setCoverUploading(false);
     }
   };
+
+  const handleLandingSectionImageUpload = async (file, index) => {
+    if (!file) return;
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+      setError("Choose a JPG, PNG, or WebP image.");
+      return;
+    }
+    setLandingImageUploading(true);
+    setError("");
+    try {
+      const uploaded = await uploadWebinarCover(file);
+      setForm((current) => ({
+        ...current,
+        landingSections: current.landingSections.map((section, row) =>
+          row === index ? { ...section, imageUrl: uploaded.imageUrl } : section
+        ),
+      }));
+      setNotice("Landing page image uploaded.");
+    } catch (uploadError) {
+      setError(formatError(uploadError));
+    } finally {
+      setLandingImageUploading(false);
+    }
+  };
+
+  const updateLandingSection = (index, key, value) =>
+    setForm((current) => ({
+      ...current,
+      landingSections: current.landingSections.map((section, row) =>
+        row === index ? { ...section, [key]: value } : section
+      ),
+    }));
+
+  const addLandingSection = () => setForm((current) => ({
+    ...current,
+    landingSections: [...current.landingSections, blankLandingSection()],
+  }));
+
+  const removeLandingSection = (index) => setForm((current) => ({
+    ...current,
+    landingSections: current.landingSections.filter((_section, row) => row !== index),
+  }));
 
   const addPrompt = () => setForm((current) => ({
     ...current,
@@ -633,7 +690,10 @@ export default function AdminWebinars() {
           <form onSubmit={save} className="my-4 w-full max-w-4xl rounded-2xl bg-white shadow-2xl">
             <div className="sticky top-0 z-10 flex items-center justify-between rounded-t-2xl border-b border-slate-200 bg-white px-5 py-4">
               <div><h2 className="text-xl font-bold text-slate-950">{editingId ? "Edit webinar" : "Create webinar"}</h2><p className="mt-1 text-xs text-slate-500">Automated replay; attendees can see this session is a scheduled briefing or training.</p></div>
-              <button type="button" onClick={() => setEditorOpen(false)} aria-label="Close webinar editor" className="rounded-lg p-2 text-slate-500 hover:bg-slate-100"><FiX /></button>
+              <div className="flex items-center gap-2">
+                <button type="button" onClick={() => setLandingPreviewOpen(true)} className="rounded-lg border border-emerald-700 px-3 py-2 text-xs font-bold text-emerald-800 hover:bg-emerald-50">Preview registration page</button>
+                <button type="button" onClick={() => setEditorOpen(false)} aria-label="Close webinar editor" className="rounded-lg p-2 text-slate-500 hover:bg-slate-100"><FiX /></button>
+              </div>
             </div>
             <div className="grid gap-5 p-5 md:grid-cols-2">
               <label className="space-y-1 text-sm font-semibold text-slate-700">Title
@@ -668,6 +728,48 @@ export default function AdminWebinars() {
                 </div>}
                 {coverUploading && <p role="status" className="text-xs text-slate-500">Uploading cover image…</p>}
               </div>
+              <label className="space-y-1 text-sm font-semibold text-slate-700 md:col-span-2">Registration page introduction
+                <textarea
+                  aria-label="Registration page introduction"
+                  maxLength={3000}
+                  rows={3}
+                  value={form.landingDescription}
+                  onChange={(event) => updateForm("landingDescription", event.target.value)}
+                  placeholder="Explain what attendees will learn and why they should join."
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2.5 font-normal"
+                />
+              </label>
+              <div className="space-y-3 md:col-span-2">
+                <div className="flex items-center justify-between gap-3">
+                  <div><h3 className="font-bold text-slate-900">Registration page content</h3><p className="text-xs text-slate-500">Add up to 8 sections with text and optional images.</p></div>
+                  <button type="button" onClick={addLandingSection} disabled={form.landingSections.length >= 8} className="inline-flex items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold disabled:opacity-50"><FiPlus />Add section</button>
+                </div>
+                {form.landingSections.map((section, index) => (
+                  <section key={index} aria-label={`Registration content section ${index + 1}`} className="grid gap-3 rounded-xl border border-slate-200 p-4 md:grid-cols-2">
+                    <label className="space-y-1 text-xs font-semibold text-slate-600">Section heading
+                      <input maxLength={120} value={section.heading} onChange={(event) => updateLandingSection(index, "heading", event.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal" />
+                    </label>
+                    <label className="space-y-1 text-xs font-semibold text-slate-600">Section image
+                      <input type="file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" disabled={landingImageUploading} onChange={(event) => handleLandingSectionImageUpload(event.target.files?.[0], index)} className="w-full rounded-lg border border-slate-300 px-2 py-2 text-xs font-normal" />
+                    </label>
+                    <label className="space-y-1 text-xs font-semibold text-slate-600 md:col-span-2">Section text
+                      <textarea maxLength={2000} rows={3} value={section.body} onChange={(event) => updateLandingSection(index, "body", event.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal" />
+                    </label>
+                    {section.imageUrl && (
+                      <div className="flex items-start gap-3 md:col-span-2">
+                        <img src={section.imageUrl} alt={section.imageAlt || "Landing section preview"} className="h-24 w-36 rounded-lg bg-slate-100 object-cover" />
+                        <div className="flex-1">
+                          <label className="block text-xs font-semibold text-slate-600">Image description (alt text)
+                            <input required maxLength={240} value={section.imageAlt} onChange={(event) => updateLandingSection(index, "imageAlt", event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal" />
+                          </label>
+                        </div>
+                      </div>
+                    )}
+                    <button type="button" onClick={() => removeLandingSection(index)} className="justify-self-start text-xs font-bold text-rose-700">Remove section</button>
+                  </section>
+                ))}
+                {landingImageUploading && <p role="status" className="text-xs text-slate-500">Uploading section image…</p>}
+              </div>
               <label className="space-y-1 text-sm font-semibold text-slate-700">Session starts
                 <select value={form.startMode} onChange={(event) => updateForm("startMode", event.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 font-normal">
                   <option value="just_in_time">Just in time</option><option value="immediate">Immediate</option>
@@ -676,6 +778,9 @@ export default function AdminWebinars() {
               {form.startMode === "just_in_time" && <label className="space-y-1 text-sm font-semibold text-slate-700">Countdown seconds
                 <input type="number" min="0" max="86400" value={form.jitDelaySeconds} onChange={(event) => updateForm("jitDelaySeconds", event.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2.5 font-normal" />
               </label>}
+              <label className="space-y-1 text-sm font-semibold text-slate-700 md:col-span-2">Countdown reminder
+                <textarea aria-label="Countdown reminder" maxLength={1000} rows={2} value={form.countdownReminder} onChange={(event) => updateForm("countdownReminder", event.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2.5 font-normal" />
+              </label>
               <div className="space-y-2 md:col-span-2">
                 <label className="block text-sm font-semibold text-slate-700">Webinar video (.mp4 or .webm)</label>
                 <input type="file" accept=".mp4,.webm,video/mp4,video/webm" disabled={uploading} onChange={(event) => handleUpload(event.target.files?.[0])} className="block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm file:mr-3 file:rounded-md file:border-0 file:bg-emerald-50 file:px-3 file:py-2 file:font-semibold file:text-emerald-800" />
@@ -717,9 +822,12 @@ export default function AdminWebinars() {
               <label className="flex items-center gap-2 text-sm font-semibold text-slate-700 md:col-span-2"><input type="checkbox" checked={form.isActive} onChange={(event) => updateForm("isActive", event.target.checked)} />Publish webinar for public registration</label>
             </div>
             {error && <p role="alert" className="mx-5 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-800">{error}</p>}
-            <div className="flex justify-end gap-3 border-t border-slate-200 px-5 py-4"><button type="button" onClick={() => setEditorOpen(false)} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold">Cancel</button><button type="submit" disabled={saving || uploading || coverUploading || !form.videoUrl} className="rounded-lg bg-emerald-700 px-5 py-2 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-50">{saving ? "Saving…" : editingId ? "Save changes" : "Create webinar"}</button></div>
+            <div className="flex justify-end gap-3 border-t border-slate-200 px-5 py-4"><button type="button" onClick={() => setEditorOpen(false)} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold">Cancel</button><button type="submit" disabled={saving || uploading || coverUploading || landingImageUploading || !form.videoUrl} className="rounded-lg bg-emerald-700 px-5 py-2 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-50">{saving ? "Saving…" : editingId ? "Save changes" : "Create webinar"}</button></div>
           </form>
         </div>
+      )}
+      {landingPreviewOpen && (
+        <LandingPagePreview webinar={form} onClose={() => setLandingPreviewOpen(false)} />
       )}
 
       {attendeeWebinar && (
@@ -895,5 +1003,53 @@ export default function AdminWebinars() {
 
       {deleteTarget && <div className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/50 p-4"><div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl"><h2 className="text-lg font-bold">Delete this webinar?</h2><p className="mt-2 text-sm text-slate-600">Deleting “{deleteTarget.title}” also deletes its attendee records and questions. This cannot be undone.</p><div className="mt-5 flex justify-end gap-3"><button type="button" onClick={() => setDeleteTarget(null)} className="rounded-lg border border-slate-300 px-4 py-2 text-sm">Cancel</button><button type="button" onClick={confirmDelete} className="rounded-lg bg-rose-700 px-4 py-2 text-sm font-bold text-white">Delete webinar</button></div></div></div>}
     </section>
+  );
+}
+
+function LandingPagePreview({ webinar, onClose }) {
+  const sections = webinar.landingSections.filter((section) =>
+    section.heading || section.body || section.imageUrl);
+
+  return (
+    <div className="fixed inset-0 z-[90] flex items-start justify-center overflow-y-auto bg-slate-950/70 p-3 sm:p-6">
+      <section role="dialog" aria-modal="true" aria-labelledby="landing-preview-title" className="my-4 w-full max-w-5xl overflow-hidden rounded-2xl bg-slate-50 shadow-2xl">
+        <header className="flex items-center justify-between gap-3 border-b border-slate-200 bg-white px-5 py-4">
+          <div>
+            <h2 id="landing-preview-title" className="font-bold text-slate-950">Registration page preview</h2>
+            <p className="mt-1 text-xs text-slate-500">Preview of unsaved changes. The registration fields are for display only.</p>
+          </div>
+          <button type="button" onClick={onClose} aria-label="Close registration page preview" className="rounded-lg p-2 text-slate-500 hover:bg-slate-100"><FiX /></button>
+        </header>
+        <div className="max-h-[78vh] overflow-y-auto p-4 sm:p-8">
+          <div className="mx-auto max-w-5xl overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-xl md:grid md:grid-cols-[1.1fr_0.9fr]">
+            <div className="relative flex min-h-[320px] flex-col justify-center overflow-hidden bg-gradient-to-br from-emerald-900 via-slate-900 to-indigo-950 p-8 text-white sm:p-12">
+              {webinar.coverImageUrl && <img src={webinar.coverImageUrl} alt={webinar.coverImageAlt || ""} className="absolute inset-0 h-full w-full object-cover" />}
+              {webinar.coverImageUrl && <div className="absolute inset-0 bg-slate-950/65" />}
+              <div className="relative z-10">
+                <span className="w-fit rounded-full border border-white/30 bg-slate-950/30 px-3 py-1 text-xs font-semibold text-emerald-100">{webinar.sessionLabel || "Scheduled Briefing"}</span>
+                <h1 className="mt-5 text-3xl font-bold leading-tight sm:text-4xl">{webinar.title || "Webinar title"}</h1>
+                <p className="mt-4 leading-7 text-slate-100">{webinar.presenterName || "Presenter"}{webinar.presenterRole ? ` · ${webinar.presenterRole}` : ""}</p>
+                <p className="mt-8 max-w-lg whitespace-pre-wrap text-sm leading-6 text-slate-200">{webinar.landingDescription || "Join the presentation, follow the host notes, and send questions for the team."}</p>
+              </div>
+            </div>
+            <div className="space-y-4 p-7 sm:p-10">
+              <div><h2 className="text-xl font-bold">Join the session</h2><p className="mt-1 text-sm text-slate-600">Your details are used to register you for this webinar.</p></div>
+              {["Full name", "Email", "WhatsApp number"].map((label) => <div key={label} className="rounded-xl border border-slate-300 px-3 py-3 text-sm text-slate-400">{label}</div>)}
+              <div className="rounded-xl bg-emerald-700 px-4 py-3 text-center font-bold text-white">Register and continue</div>
+              <p className="text-xs leading-5 text-slate-500">This is a recorded webinar, not a live broadcast.</p>
+            </div>
+          </div>
+          {sections.map((section, index) => (
+            <article key={`${section.heading}-${index}`} className="mx-auto mt-5 grid max-w-5xl overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm md:grid-cols-2">
+              {section.imageUrl && <img src={section.imageUrl} alt={section.imageAlt || ""} className={`h-64 w-full object-cover md:h-full ${index % 2 ? "md:order-2" : ""}`} />}
+              <div className="p-6 sm:p-8">
+                {section.heading && <h2 className="text-xl font-bold text-slate-900">{section.heading}</h2>}
+                {section.body && <p className="mt-3 whitespace-pre-wrap text-sm leading-7 text-slate-600">{section.body}</p>}
+              </div>
+            </article>
+          ))}
+        </div>
+      </section>
+    </div>
   );
 }

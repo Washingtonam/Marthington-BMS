@@ -42,7 +42,6 @@ export default function PublicWebinar() {
   });
   const [currentTime, setCurrentTime] = useState(0);
   const [remainingSeconds, setRemainingSeconds] = useState(0);
-  const [activeViewerCount, setActiveViewerCount] = useState(0);
   const [question, setQuestion] = useState("");
   const [messages, setMessages] = useState([]);
   const [unlockedOffers, setUnlockedOffers] = useState({});
@@ -132,8 +131,7 @@ export default function PublicWebinar() {
     let cancelled = false;
     const ping = async () => {
       try {
-        const response = await webinarHeartbeat(slug, attendee.attendeeId, attendee.attendeeToken);
-        if (!cancelled) setActiveViewerCount(Number(response.activeViewerCount) || 0);
+        await webinarHeartbeat(slug, attendee.attendeeId, attendee.attendeeToken);
       } catch (heartbeatError) {
         if (!cancelled && heartbeatError.status === 401) setError(heartbeatError.message);
       }
@@ -434,39 +432,54 @@ export default function PublicWebinar() {
         )}
 
         {!attendee ? (
-          <section className="mx-auto grid max-w-5xl overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-xl md:grid-cols-[1.1fr_0.9fr]">
-            <div className="relative flex min-h-[360px] flex-col justify-center overflow-hidden bg-gradient-to-br from-emerald-900 via-slate-900 to-indigo-950 p-8 text-white sm:p-12">
-              {webinar.coverImageUrl && !coverImageFailed && <img src={webinar.coverImageUrl} alt={webinar.coverImageAlt || ""} onError={() => setCoverImageFailed(true)} className="absolute inset-0 h-full w-full object-cover" />}
-              {webinar.coverImageUrl && !coverImageFailed && <div className="absolute inset-0 bg-slate-950/65" />}
-              <div className="relative z-10">
-                <span className="w-fit rounded-full border border-white/30 bg-slate-950/30 px-3 py-1 text-xs font-semibold text-emerald-100">{webinar.sessionLabel}</span>
-                <h1 className="mt-5 text-3xl font-bold leading-tight sm:text-4xl">{webinar.title}</h1>
-                <p className="mt-4 leading-7 text-slate-100">{webinar.presenterName}{webinar.presenterRole ? ` · ${webinar.presenterRole}` : ""}</p>
-                <p className="mt-8 max-w-lg text-sm leading-6 text-slate-200">Join the presentation, follow the host notes, and send questions for the team.</p>
+          <>
+            <section className="mx-auto grid max-w-5xl overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-xl md:grid-cols-[1.1fr_0.9fr]">
+              <div className="relative flex min-h-[360px] flex-col justify-center overflow-hidden bg-gradient-to-br from-emerald-900 via-slate-900 to-indigo-950 p-8 text-white sm:p-12">
+                {webinar.coverImageUrl && !coverImageFailed && <img src={webinar.coverImageUrl} alt={webinar.coverImageAlt || ""} onError={() => setCoverImageFailed(true)} className="absolute inset-0 h-full w-full object-cover" />}
+                {webinar.coverImageUrl && !coverImageFailed && <div className="absolute inset-0 bg-slate-950/65" />}
+                <div className="relative z-10">
+                  <span className="w-fit rounded-full border border-white/30 bg-slate-950/30 px-3 py-1 text-xs font-semibold text-emerald-100">{webinar.sessionLabel}</span>
+                  <h1 className="mt-5 text-3xl font-bold leading-tight sm:text-4xl">{webinar.title}</h1>
+                  <p className="mt-4 leading-7 text-slate-100">{webinar.presenterName}{webinar.presenterRole ? ` · ${webinar.presenterRole}` : ""}</p>
+                  <p className="mt-8 max-w-lg whitespace-pre-wrap text-sm leading-6 text-slate-200">{webinar.landingDescription || "Join the presentation, follow the host notes, and send questions for the team."}</p>
+                </div>
               </div>
-            </div>
-            <form onSubmit={handleRegister} className="space-y-4 bg-white p-7 sm:p-10">
-              <div><h2 className="text-xl font-bold">Join the session</h2><p className="mt-1 text-sm text-slate-600">Your details are used to register you for this webinar.</p></div>
-              <label className="block text-sm font-medium text-slate-700">Full name<input required autoComplete="name" value={registration.fullName} onChange={(event) => setRegistration({ ...registration, fullName: event.target.value })} className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3 py-3 text-slate-900 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-100" /></label>
-              <label className="block text-sm font-medium text-slate-700">Email<input required type="email" autoComplete="email" value={registration.email} onChange={(event) => setRegistration({ ...registration, email: event.target.value })} className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3 py-3 text-slate-900 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-100" /></label>
-              <label className="block text-sm font-medium text-slate-700">WhatsApp number<input required type="tel" autoComplete="tel" value={registration.whatsapp} onChange={(event) => setRegistration({ ...registration, whatsapp: event.target.value })} className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3 py-3 text-slate-900 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-100" /></label>
-              <label className="flex items-start gap-2 text-xs leading-5 text-slate-600">
-                <input
-                  type="checkbox"
-                  checked={registration.promotionalConsent}
-                  onChange={(event) => setRegistration({ ...registration, promotionalConsent: event.target.checked })}
-                  className="mt-1 accent-emerald-500"
-                />
-                <span>Yes, email me promotional webinar follow-ups and relevant offers. This is optional; you can unsubscribe at any time.</span>
-              </label>
-              {error && <p role="alert" className="rounded-lg bg-rose-950 px-3 py-2 text-sm text-rose-200">{error}</p>}
-              <button type="submit" disabled={submitting} className="w-full rounded-xl bg-emerald-700 px-4 py-3 font-bold text-white transition hover:bg-emerald-800 disabled:opacity-60">{submitting ? "Registering…" : "Register and continue"}</button>
-              <details className="rounded-lg border border-slate-200 px-3 py-2 text-xs text-slate-600">
-                <summary className="cursor-pointer font-semibold">About this session</summary>
-                <p className="mt-2 leading-5">This is a guided webinar presentation with timed notes and a host follow-up option. The session format is not a real-time broadcast.</p>
-              </details>
-            </form>
-          </section>
+              <form onSubmit={handleRegister} className="space-y-4 bg-white p-7 sm:p-10">
+                <div><h2 className="text-xl font-bold">Join the session</h2><p className="mt-1 text-sm text-slate-600">Your details are used to register you for this webinar.</p></div>
+                <label className="block text-sm font-medium text-slate-700">Full name<input required autoComplete="name" value={registration.fullName} onChange={(event) => setRegistration({ ...registration, fullName: event.target.value })} className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3 py-3 text-slate-900 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-100" /></label>
+                <label className="block text-sm font-medium text-slate-700">Email<input required type="email" autoComplete="email" value={registration.email} onChange={(event) => setRegistration({ ...registration, email: event.target.value })} className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3 py-3 text-slate-900 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-100" /></label>
+                <label className="block text-sm font-medium text-slate-700">WhatsApp number<input required type="tel" autoComplete="tel" value={registration.whatsapp} onChange={(event) => setRegistration({ ...registration, whatsapp: event.target.value })} className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3 py-3 text-slate-900 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-100" /></label>
+                <label className="flex items-start gap-2 text-xs leading-5 text-slate-600">
+                  <input
+                    type="checkbox"
+                    checked={registration.promotionalConsent}
+                    onChange={(event) => setRegistration({ ...registration, promotionalConsent: event.target.checked })}
+                    className="mt-1 accent-emerald-500"
+                  />
+                  <span>Yes, email me promotional webinar follow-ups and relevant offers. This is optional; you can unsubscribe at any time.</span>
+                </label>
+                {error && <p role="alert" className="rounded-lg bg-rose-950 px-3 py-2 text-sm text-rose-200">{error}</p>}
+                <button type="submit" disabled={submitting} className="w-full rounded-xl bg-emerald-700 px-4 py-3 font-bold text-white transition hover:bg-emerald-800 disabled:opacity-60">{submitting ? "Registering…" : "Register and continue"}</button>
+                <details className="rounded-lg border border-slate-200 px-3 py-2 text-xs text-slate-600">
+                  <summary className="cursor-pointer font-semibold">About this session</summary>
+                  <p className="mt-2 leading-5">This is a recorded webinar, not a live broadcast. We save registration, payment status, playback progress, and questions to manage access and the session. Your camera and microphone are not accessed.</p>
+                </details>
+              </form>
+            </section>
+            {webinar.landingSections?.length > 0 && (
+              <section aria-label="About the webinar" className="mx-auto mt-6 grid max-w-5xl gap-5">
+                {webinar.landingSections.map((section, index) => (
+                  <article key={`${section.heading}-${index}`} className="grid overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm md:grid-cols-2">
+                    {section.imageUrl && <img src={section.imageUrl} alt={section.imageAlt || ""} loading="lazy" className={`h-64 w-full object-cover md:h-full ${index % 2 ? "md:order-2" : ""}`} />}
+                    <div className="p-6 sm:p-8">
+                      {section.heading && <h2 className="text-xl font-bold text-slate-900">{section.heading}</h2>}
+                      {section.body && <p className="mt-3 whitespace-pre-wrap text-sm leading-7 text-slate-600">{section.body}</p>}
+                    </div>
+                  </article>
+                ))}
+              </section>
+            )}
+          </>
         ) : remainingSeconds > 0 && !roomStarted ? (
           <section className="mx-auto max-w-3xl rounded-3xl border border-slate-200 bg-white px-6 py-14 text-center shadow-xl sm:px-12">
             <span className="rounded-full bg-emerald-50 px-3 py-1 text-xs font-bold uppercase tracking-wider text-emerald-800">Registration confirmed</span>
@@ -475,6 +488,7 @@ export default function PublicWebinar() {
             <p className="mt-10 text-sm font-semibold uppercase tracking-widest text-slate-500">Your session begins in</p>
             <p aria-live="polite" className="mt-2 font-mono text-6xl font-bold tabular-nums text-emerald-700">{formatClock(remainingSeconds)}</p>
             <p className="mt-5 text-sm text-slate-600">Keep this page open. You’ll be able to start playback when the countdown ends.</p>
+            {webinar.countdownReminder && <p className="mx-auto mt-5 max-w-xl rounded-xl bg-emerald-50 px-5 py-4 text-sm leading-6 text-emerald-950">{webinar.countdownReminder}</p>}
           </section>
         ) : !roomStarted ? (
           <section className="mx-auto max-w-3xl rounded-3xl border border-slate-200 bg-white px-6 py-14 text-center shadow-xl sm:px-12">
@@ -492,8 +506,7 @@ export default function PublicWebinar() {
               <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
                 <h1 className="text-xl font-bold sm:text-2xl">{webinar.title}</h1>
                 <div className="flex items-center gap-2">
-                  <span className="inline-flex items-center gap-2 rounded-full bg-emerald-100 px-3 py-1.5 text-xs font-bold text-emerald-900"><span className="h-2 w-2 rounded-full bg-emerald-600" />SESSION IN PROGRESS</span>
-                  <span className="rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-600">{activeViewerCount} here now</span>
+                  <span className="inline-flex items-center gap-2 rounded-full bg-emerald-100 px-3 py-1.5 text-xs font-bold text-emerald-900"><span className="h-2 w-2 rounded-full bg-emerald-600" />RECORDED SESSION</span>
                 </div>
               </div>
               <div className="relative overflow-hidden rounded-2xl border border-slate-800 bg-black shadow-xl">

@@ -22,6 +22,7 @@ const api = vi.hoisted(() => ({
   updateWebinar: vi.fn(),
   deleteWebinar: vi.fn(),
   uploadWebinarVideo: vi.fn(),
+  uploadWebinarCover: vi.fn(),
 }));
 
 vi.mock("../api/webinars.js", () => api);
@@ -80,6 +81,7 @@ describe("Super Admin webinars", () => {
       videoUrl: "https://res.cloudinary.com/demo/video/upload/training.webm",
       duration: 75,
     });
+
     api.createWebinar.mockImplementation(async (payload) => ({
       webinar: { _id: "webinar-new", ...payload },
     }));
@@ -110,6 +112,58 @@ describe("Super Admin webinars", () => {
         expect.objectContaining({ revealAtSec: 20, headline: "Starter plan", destinationUrl: "https://example.com/starter" }),
         expect.objectContaining({ revealAtSec: 70, headline: "Premium plan", destinationUrl: "https://example.com/premium" }),
       ],
+    })));
+  });
+
+  it("previews and saves the custom registration page and countdown reminder", async () => {
+    api.uploadWebinarCover.mockResolvedValue({
+      imageUrl: "https://res.cloudinary.com/demo/image/upload/guide.webp",
+    });
+    api.createWebinar.mockImplementation(async (payload) => ({
+      webinar: { _id: "webinar-new", ...payload },
+    }));
+    render(<MemoryRouter><AdminWebinars /></MemoryRouter>);
+    await screen.findByText("Partner onboarding");
+    fireEvent.click(screen.getByRole("button", { name: "Create webinar" }));
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "New partner briefing" } });
+    fireEvent.change(screen.getByLabelText("Destination URL"), {
+      target: { value: "https://example.com/session" },
+    });
+    fireEvent.change(screen.getByLabelText("Registration page introduction"), {
+      target: { value: "Learn the practical steps to get started." },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Add section" }));
+    fireEvent.change(screen.getByLabelText("Section heading"), { target: { value: "What you will learn" } });
+    fireEvent.change(screen.getByLabelText("Section text"), { target: { value: "A clear step-by-step guide." } });
+    const sectionImage = new File(["image"], "guide.webp", { type: "image/webp" });
+    fireEvent.change(document.querySelectorAll('input[type="file"][accept*=".jpg"]')[1], {
+      target: { files: [sectionImage] },
+    });
+    await screen.findByText("Landing page image uploaded.");
+    fireEvent.change(screen.getByLabelText("Image description (alt text)"), {
+      target: { value: "Illustrated onboarding steps" },
+    });
+    fireEvent.change(screen.getByLabelText("Countdown reminder"), {
+      target: { value: "Keep a notebook nearby." },
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Preview registration page" }));
+    const preview = screen.getByRole("dialog", { name: "Registration page preview" });
+    expect(preview.textContent).toContain("Learn the practical steps to get started.");
+    expect(preview.textContent).toContain("What you will learn");
+    expect(preview.textContent).toContain("A clear step-by-step guide.");
+    fireEvent.click(screen.getByRole("button", { name: "Close registration page preview" }));
+
+    fireEvent.submit(document.querySelector("form"));
+    await waitFor(() => expect(api.createWebinar).toHaveBeenCalledWith(expect.objectContaining({
+      landingDescription: "Learn the practical steps to get started.",
+      landingSections: [{
+        heading: "What you will learn",
+        body: "A clear step-by-step guide.",
+        imageUrl: "https://res.cloudinary.com/demo/image/upload/guide.webp",
+        imageAlt: "Illustrated onboarding steps",
+      }],
+      countdownReminder: "Keep a notebook nearby.",
     })));
   });
 

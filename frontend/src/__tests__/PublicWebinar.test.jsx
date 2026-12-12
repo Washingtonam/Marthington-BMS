@@ -39,6 +39,13 @@ describe("public webinar room", () => {
         videoUrl: "https://res.cloudinary.com/demo/video/upload/training.webm",
         coverImageUrl: "https://res.cloudinary.com/demo/image/upload/cover.webp",
         coverImageAlt: "Presenter welcoming webinar attendees",
+        landingDescription: "Learn practical onboarding steps.",
+        landingSections: [{
+          heading: "What you will learn",
+          body: "A clear step-by-step guide.",
+          imageUrl: "",
+          imageAlt: "",
+        }],
         startMode: "immediate",
         jitDelaySeconds: 0,
         pinnedPrompts: [],
@@ -68,6 +75,9 @@ describe("public webinar room", () => {
     fireEvent.error(coverImage);
     expect(screen.queryByAltText("Presenter welcoming webinar attendees")).toBeNull();
     expect(screen.getByText("Partner onboarding")).toBeTruthy();
+    expect(screen.getByText("Learn practical onboarding steps.")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "What you will learn" })).toBeTruthy();
+    expect(screen.getByText("A clear step-by-step guide.")).toBeTruthy();
 
     fireEvent.change(await screen.findByLabelText("Full name"), { target: { value: "Ada Okafor" } });
     const emailInput = screen.getByLabelText("Email");
@@ -80,6 +90,7 @@ describe("public webinar room", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Start session" }));
 
     expect(await screen.findByLabelText("Partner onboarding video")).toBeTruthy();
+    expect(screen.getByText("RECORDED SESSION")).toBeTruthy();
     expect(await screen.findByRole("heading", { name: "Starter package" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Premium package" })).toBeTruthy();
     await waitFor(() => expect(HTMLMediaElement.prototype.play).toHaveBeenCalled());
@@ -95,6 +106,42 @@ describe("public webinar room", () => {
       expect.objectContaining({ event: "session_started" })
     ));
     expect(JSON.parse(localStorage.getItem("marthington-webinar:partner-onboarding")).attendeeId).toBe("attendee-1");
+  });
+
+  it("shows the configured reminder after registration while the session countdown runs", async () => {
+    api.getPublicWebinar.mockResolvedValue({
+      webinar: {
+        _id: "webinar-1",
+        title: "Partner onboarding",
+        slug: "partner-onboarding",
+        presenterName: "Mr. Marso",
+        sessionLabel: "Guided session",
+        videoUrl: "https://res.cloudinary.com/demo/video/upload/training.webm",
+        startMode: "just_in_time",
+        jitDelaySeconds: 120,
+        countdownReminder: "Keep a notebook nearby.",
+        pinnedPrompts: [],
+        offers: [],
+      },
+    });
+    api.registerWebinarAttendee.mockResolvedValue({
+      attendeeId: "attendee-1",
+      attendeeToken: "a-secure-attendee-token-that-is-long-enough",
+      registeredAt: new Date().toISOString(),
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/live/partner-onboarding"]}>
+        <Routes><Route path="/live/:slug" element={<PublicWebinar />} /></Routes>
+      </MemoryRouter>
+    );
+    fireEvent.change(await screen.findByLabelText("Full name"), { target: { value: "Ada Okafor" } });
+    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "ada@example.com" } });
+    fireEvent.change(screen.getByLabelText("WhatsApp number"), { target: { value: "+2348000000000" } });
+    fireEvent.click(screen.getByRole("button", { name: "Register and continue" }));
+
+    expect(await screen.findByText("Keep a notebook nearby.")).toBeTruthy();
+    expect(screen.getByText(/your session begins in/i)).toBeTruthy();
   });
 
   it("uses a compact audio fallback when the browser blocks unmuted playback", async () => {

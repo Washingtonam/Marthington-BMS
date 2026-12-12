@@ -104,6 +104,37 @@ const normalizePayload = (body = {}) => {
     error.status = 400;
     throw error;
   }
+  const landingSectionsInput = Array.isArray(body.landingSections) ? body.landingSections : [];
+  if (landingSectionsInput.length > 8) {
+    const error = new Error("A webinar can have no more than 8 landing page sections.");
+    error.status = 400;
+    throw error;
+  }
+  const landingSections = landingSectionsInput.map((section) => {
+    if (!section || typeof section !== "object" || Array.isArray(section)) {
+      const error = new Error("Each landing page section must be an object.");
+      error.status = 400;
+      throw error;
+    }
+    const imageUrl = String(section.imageUrl || "").trim();
+    const imageAlt = String(section.imageAlt || "").trim().slice(0, 240);
+    if (imageUrl && !isCloudinaryImageUrl(imageUrl)) {
+      const error = new Error("Landing page images must use an HTTPS Cloudinary image URL.");
+      error.status = 400;
+      throw error;
+    }
+    if (imageUrl && !imageAlt) {
+      const error = new Error("Add a description for each landing page image.");
+      error.status = 400;
+      throw error;
+    }
+    return {
+      heading: String(section.heading || "").trim().slice(0, 120),
+      body: String(section.body || "").trim().slice(0, 2000),
+      imageUrl,
+      imageAlt,
+    };
+  }).filter((section) => section.heading || section.body || section.imageUrl);
   const offerIds = new Set();
   const offers = offersInput.map((offer) => {
     const actionType = offer.actionType;
@@ -161,6 +192,12 @@ const normalizePayload = (body = {}) => {
     videoUrl,
     coverImageUrl,
     coverImageAlt,
+    landingDescription: String(body.landingDescription || "").trim().slice(0, 3000),
+    landingSections,
+    countdownReminder: String(typeof body.countdownReminder === "string"
+      ? body.countdownReminder
+      : "This is a recorded session. Please have a notebook and pen ready to capture key points for your own reference.")
+      .trim().slice(0, 1000),
     supportWhatsapp,
     videoDurationSec: Number.isFinite(Number(body.videoDurationSec))
       ? Number(body.videoDurationSec)
